@@ -2,6 +2,7 @@
 
 require_relative 'validator/version'
 require_relative 'validator/helpers/quality_gate'
+require_relative 'validator/helpers/test_runner'
 
 module Legion
   module Extensions

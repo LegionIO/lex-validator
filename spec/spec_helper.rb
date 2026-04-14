@@ -121,6 +121,19 @@ module Legion
   end
 end
 
+# Stub Legion::Settings for testing
+module Legion
+  module Settings
+    def self.dig(*_keys)
+      nil
+    end
+
+    def self.[](_key)
+      {}
+    end
+  end
+end
+
 require 'json'
 require 'legion/extensions/validator'
 

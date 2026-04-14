@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative 'validator/version'
+require_relative 'validator/helpers/quality_gate'
 
 module Legion
   module Extensions

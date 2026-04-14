@@ -1,0 +1,5 @@
+# Generated test artifacts
+.rspec_status
+tmp/
+*.gem
+pkg/

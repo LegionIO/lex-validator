@@ -15,7 +15,7 @@ module Legion
             started_at = Time.now.utc.iso8601
             validation_config = work_item.dig(:config, :validation) || {}
 
-            unless validation_config[:enabled] != false
+            if validation_config[:enabled] == false
               return build_result(work_item: work_item, verdict: 'approved',
                                   score: perfect_score, issues: [], merged_feedback: [],
                                   skip_reason: 'validation disabled', started_at: started_at)
@@ -122,6 +122,9 @@ module Legion
 
           def build_score(test_result:, lint_result:, security_result:, review_result:)
             completeness = test_result[:pass_rate]
+            # security_result[:clean] is intentionally counted in both `correctness` and `security` dimensions.
+            # A security finding halves correctness (0.35 weight) AND zeros out security (0.10 weight),
+            # creating a strong "fail closed" signal. This is intentional design.
             correctness  = lint_result[:clean] && security_result[:clean] ? 1.0 : 0.5
             quality      = review_result[:verdict] == 'approved' ? 1.0 : 0.3
             security     = security_result[:clean] ? 1.0 : 0.0

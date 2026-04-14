@@ -89,7 +89,15 @@ module Legion
           def collect_reviews(futures:, timeout:)
             futures.each_with_index.map do |future, i|
               result = future.value(timeout)
-              result || timeout_review(index: i, timeout: timeout)
+              next result unless result.nil?
+
+              if future.rejected?
+                { verdict: 'reject', confidence: 0.0,
+                  issues: ["Reviewer #{i} raised an unhandled exception: #{future.reason&.message}"],
+                  summary: 'Validator exception — fail closed' }
+              else
+                timeout_review(index: i, timeout: timeout)
+              end
             end
           end
 

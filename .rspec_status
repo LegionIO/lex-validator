@@ -1,0 +1,4 @@
+example_id                                              | status | run_time        |
+------------------------------------------------------- | ------ | --------------- |
+./spec/legion/extensions/validator/version_spec.rb[1:1] | passed | 0.00073 seconds |
+./spec/legion/extensions/validator/version_spec.rb[1:2] | passed | 0.00057 seconds |

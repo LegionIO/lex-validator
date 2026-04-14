@@ -6,3 +6,22 @@ Legion/Extension/RunnerReturnHash:
 
 Legion/HelperMigration/LoggingGuard:
   Enabled: false
+
+Naming/MethodParameterName:
+  AllowedNames:
+    - as
+    - at
+    - by
+    - cc
+    - db
+    - id
+    - if
+    - in
+    - io
+    - ip
+    - k
+    - of
+    - "on"
+    - os
+    - pp
+    - to

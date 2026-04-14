@@ -88,6 +88,23 @@ module Legion
     def self.structured(**kwargs) # rubocop:disable Lint/UnusedMethodArgument
       { verdict: 'approve', confidence: 0.9, issues: [], summary: 'Looks good.' }
     end
+
+    module Prompt
+      def self.dispatch(*_args, **_kwargs)
+        {
+          content: <<~REVIEW
+            ```json
+            {
+              "verdict": "approve",
+              "confidence": 0.9,
+              "issues": [],
+              "summary": "Code looks good. Tests pass, no security concerns."
+            }
+            ```
+          REVIEW
+        }
+      end
+    end
   end
 end
 

@@ -6,41 +6,41 @@ RSpec.describe Legion::Extensions::Validator::Runners::Validator do
   let(:work_item) do
     {
       work_item_id: 'uuid-val-001',
-      source: 'github',
-      source_ref: 'LegionIO/lex-exec#42',
-      title: 'Fix sandbox timeout on macOS',
-      description: 'The exec sandbox times out after 30s',
-      repo: { owner: 'LegionIO', name: 'lex-exec', default_branch: 'main', language: 'ruby' },
-      config: {
-        priority: :medium,
-        complexity: :moderate_feature,
+      source:       'github',
+      source_ref:   'LegionIO/lex-exec#42',
+      title:        'Fix sandbox timeout on macOS',
+      description:  'The exec sandbox times out after 30s',
+      repo:         { owner: 'LegionIO', name: 'lex-exec', default_branch: 'main', language: 'ruby' },
+      config:       {
+        priority:             :medium,
+        complexity:           :moderate_feature,
         estimated_difficulty: 0.5,
-        implementation: { solvers: 1, validators: 3, max_iterations: 5 },
-        validation: {
-          enabled: true,
-          run_tests: true,
-          run_lint: true,
-          security_scan: true,
+        implementation:       { solvers: 1, validators: 3, max_iterations: 5 },
+        validation:           {
+          enabled:            true,
+          run_tests:          true,
+          run_lint:           true,
+          security_scan:      true,
           adversarial_review: true,
-          reviewer_models: nil
+          reviewer_models:    nil
         },
-        feedback: { drain_enabled: true, max_drain_rounds: 3, summarize_after: 2 }
+        feedback:             { drain_enabled: true, max_drain_rounds: 3, summarize_after: 2 }
       },
-      pipeline: {
-        stage: 'implemented',
-        trace: [
+      pipeline:     {
+        stage:            'implemented',
+        trace:            [
           { stage: 'assessor', node: 'test' },
           { stage: 'planner', node: 'test' },
           { stage: 'developer', node: 'test' }
         ],
-        attempt: 0,
+        attempt:          0,
         feedback_history: [],
-        plan: { approach: 'Fix timeout', files_to_modify: [{ path: 'lib/sandbox.rb' }] },
-        changes: ['lib/sandbox.rb', 'spec/sandbox_spec.rb'],
-        review_result: nil,
-        pr_number: 99,
-        branch_name: 'fleet/fix-lex-exec-42',
-        context_ref: 'fleet:context:uuid-val-001'
+        plan:             { approach: 'Fix timeout', files_to_modify: [{ path: 'lib/sandbox.rb' }] },
+        changes:          ['lib/sandbox.rb', 'spec/sandbox_spec.rb'],
+        review_result:    nil,
+        pr_number:        99,
+        branch_name:      'fleet/fix-lex-exec-42',
+        context_ref:      'fleet:context:uuid-val-001'
       }
     }
   end
@@ -142,9 +142,7 @@ RSpec.describe Legion::Extensions::Validator::Runners::Validator do
         }
       )
       result = runner.validate(work_item: work_item)
-      if result[:work_item][:pipeline][:review_result][:verdict] == 'rejected'
-        expect(result[:work_item][:pipeline][:feedback_history]).not_to be_empty
-      end
+      expect(result[:work_item][:pipeline][:feedback_history]).not_to be_empty if result[:work_item][:pipeline][:review_result][:verdict] == 'rejected'
     end
   end
 end

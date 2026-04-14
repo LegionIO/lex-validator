@@ -4,16 +4,16 @@ RSpec.describe Legion::Extensions::Validator::Helpers::ReviewOrchestrator do
   let(:work_item) do
     {
       work_item_id: 'uuid-review-001',
-      title: 'Fix sandbox timeout',
-      source_ref: 'LegionIO/lex-exec#42',
-      repo: { owner: 'LegionIO', name: 'lex-exec', language: 'ruby' },
-      config: {
+      title:        'Fix sandbox timeout',
+      source_ref:   'LegionIO/lex-exec#42',
+      repo:         { owner: 'LegionIO', name: 'lex-exec', language: 'ruby' },
+      config:       {
         estimated_difficulty: 0.5,
-        implementation: { validators: 3 }
+        implementation:       { validators: 3 }
       },
-      pipeline: {
-        changes: ['lib/sandbox.rb'],
-        pr_number: 99,
+      pipeline:     {
+        changes:     ['lib/sandbox.rb'],
+        pr_number:   99,
         branch_name: 'fleet/fix-lex-exec-42'
       }
     }

@@ -1,6 +1,5 @@
 # lex-validator: Fleet Pipeline Validation
 
-**Level 3 Documentation**
 - **Parent**: `CLAUDE.md` (monorepo root)
 
 ## Purpose

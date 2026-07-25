@@ -5,6 +5,7 @@ module Legion
     module Validator
       module Runners
         module Validator
+          include Legion::Logging::Helper
           extend self
 
           def validate(results: nil, work_item: nil, args: nil, **)
@@ -12,10 +13,13 @@ module Legion
             work_item ||= results&.dig(:work_item) || args&.dig(:work_item)
             raise ArgumentError, "work_item is nil in #{__method__}" if work_item.nil?
 
+            log.info "[fleet:validator] action=validate_start work_item_id=#{work_item[:work_item_id]}"
+
             started_at = Time.now.utc.iso8601
             validation_config = work_item.dig(:config, :validation) || {}
 
             if validation_config[:enabled] == false
+              log.info "[fleet:validator] action=validate_skipped work_item_id=#{work_item[:work_item_id]} reason=disabled"
               return build_result(work_item: work_item, verdict: 'approved',
                                   score: perfect_score, issues: [], merged_feedback: [],
                                   skip_reason: 'validation disabled', started_at: started_at)
@@ -25,16 +29,36 @@ module Legion
               test_result:, lint_result:, security_result:
             }
 
+            log.info "[fleet:validator] action=checks_complete work_item_id=#{work_item[:work_item_id]} " \
+                     "tests=#{test_result[:success] ? 'pass' : 'fail'} " \
+                     "lint=#{lint_result[:clean] ? 'clean' : 'dirty'} " \
+                     "security=#{security_result[:clean] ? 'clean' : 'findings'}"
+
             early = pr_guard_check(work_item: work_item, started_at: started_at)
             return early if early
 
             review_result = run_review_if_enabled(work_item: work_item, config: validation_config)
+            log.info "[fleet:validator] action=review_complete work_item_id=#{work_item[:work_item_id]} " \
+                     "review_verdict=#{review_result[:verdict]}"
+
             score = build_score(test_result: test_result, lint_result: lint_result,
                                 security_result: security_result, review_result: review_result)
+            log.info "[fleet:validator] action=quality_gate work_item_id=#{work_item[:work_item_id]} " \
+                     "score=#{score[:weighted_total]}"
+
             threshold = Legion::Settings.dig(:fleet, :validation, :quality_gate_threshold) || 0.8
             verdict = determine_verdict(review_result: review_result, score: score, threshold: threshold)
+            log.info "[fleet:validator] action=verdict work_item_id=#{work_item[:work_item_id]} verdict=#{verdict}"
+
             merged_feedback = collect_feedback(review_result: review_result, test_result: test_result,
                                                lint_result: lint_result, security_result: security_result)
+
+            if verdict == 'approved'
+              work_item[:pipeline][:stage] = 'shipping'
+              log.info "[fleet:validator] action=validate_complete work_item_id=#{work_item[:work_item_id]} verdict=approved stage=shipping"
+            else
+              log.info "[fleet:validator] action=validate_complete work_item_id=#{work_item[:work_item_id]} verdict=#{verdict} stage=validated"
+            end
 
             build_result(work_item: work_item, verdict: verdict, score: score,
                          issues: merged_feedback, merged_feedback: merged_feedback, started_at: started_at)

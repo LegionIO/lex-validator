@@ -138,7 +138,8 @@ module Legion
               }
             )
 
-            parse_review_response(content: response[:content])
+            content = response.respond_to?(:message) ? response.message[:content] : response[:content]
+            parse_review_response(content: content)
           rescue StandardError => e
             { verdict: 'reject', confidence: 0.0,
               issues: ["Reviewer #{index} failed: #{e.message}"],

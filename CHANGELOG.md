@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.2.1] - 2026-12-24
+
+- Report unassessed reviews to the job engine as `task.skipped`. Preserve earlier feedback without opening a new round or claiming completion. A measured rejection still supplies feedback.
+- Exclude temporary reports and the local RSpec status file from the package.
+
 ## [0.2.0] - 2026-12-24
 
 - Replace synthetic success with one local Exec verification per configured, trusted Ruby project. The gate requires RSpec and RuboCop evidence and rejects failed or unavailable checks.

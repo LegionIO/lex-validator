@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative 'lib/legion/extensions/validator/version'
+require File.expand_path('lib/legion/extensions/validator/version', __dir__)
 
 Gem::Specification.new do |spec|
   spec.name          = 'lex-validator'
@@ -22,7 +22,7 @@ Gem::Specification.new do |spec|
   spec.metadata['rubygems_mfa_required'] = 'true'
 
   spec.files = Dir.chdir(File.expand_path(__dir__)) do
-    `git ls-files -z`.split("\x0").reject { |f| f.match(%r{^(test|spec|features)/}) }
+    `git ls-files -z`.split("\x0").reject { |file| file == '.rspec_status' || file.start_with?('test/', 'spec/', 'features/', 'tmp/') }
   end
   spec.require_paths = ['lib']
 

@@ -46,7 +46,11 @@ review = result.dig(:work_item, :pipeline, :review_result)
 approved = review[:success] && review[:status] == :passed && review[:verdict] == 'approved'
 ```
 
-The outer `success` indicates that the runner produced a decision. Check the nested review before acting on it. Approved work enters `shipping`. All other work stays at `validated` with a new round in `pipeline.feedback_history`. The runner preserves the existing trace and accepts a direct `work_item:`, relationship `results:` as a Hash or JSON string, or `args:` containing a work item.
+The outer `success` indicates that the runner produced a decision. Only the nested review establishes approval. The runner preserves the existing trace and accepts a direct `work_item:`, relationship `results:` as a Hash or JSON string, or `args:` containing a work item.
+
+Approved work enters `shipping`. A measured rejection stays at `validated` and appends one round to `pipeline.feedback_history`. Both decisions finish the validation task so a configured relationship can inspect the review. A completed task alone cannot distinguish them.
+
+When evidence is missing, `validate` returns `status: 'task.skipped'` alongside the work item. The nested review stays `:unassessed`, the pipeline stays at `validated` and no feedback round is added. The job engine skips relationship checks and Synapse receives no success credit or penalty.
 
 | Review status | Meaning |
 |---|---|

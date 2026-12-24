@@ -22,7 +22,7 @@ module Legion
                        remote_invocable: false,
                        mcp_exposed:      false,
                        inputs:           { work_item: { type: :hash }, results: { type: %i[hash string] }, args: { type: :hash } },
-                       outputs:          { success: { type: :boolean }, work_item: { type: :hash } }
+                       outputs:          { success: { type: :boolean }, work_item: { type: :hash }, status: { type: :string } }
           end
 
           def validate(results: nil, work_item: nil, args: nil, **)
@@ -37,14 +37,18 @@ module Legion
             review = evaluate(work_item: work_item, config: config)
             pipeline = work_item[:pipeline] || {}
             feedback_history = Array(pipeline[:feedback_history])
-            feedback_history += [{ verdict: 'rejected', issues: review[:merged_feedback], round: pipeline[:attempt] || 0 }] if review[:verdict] == 'rejected'
+            feedback_history += [{ verdict: 'rejected', issues: review[:merged_feedback], round: pipeline[:attempt] || 0 }] if review[:status] == :failed
 
             stage = review[:success] ? 'shipping' : 'validated'
             log.info "[fleet:validator] action=validate_complete work_item_id=#{work_item[:work_item_id]} verdict=#{review[:verdict]} " \
                      "stage=#{stage} status=#{review[:status]} score=#{review.dig(:score, :aggregate)}"
             updated = pipeline.merge(stage: stage, review_result: review, feedback_history: feedback_history,
                                      trace: Array(pipeline[:trace]) + [build_trace_entry(started_at: started_at)])
-            { success: true, work_item: work_item.merge(pipeline: updated) }
+            # A measured rejection still has to reach feedback. Missing evidence
+            # must neither start that chain nor credit a completed validation.
+            result = { success: true, work_item: work_item.merge(pipeline: updated) }
+            result[:status] = 'task.skipped' if review[:status] == :unassessed
+            result
           end
 
           private

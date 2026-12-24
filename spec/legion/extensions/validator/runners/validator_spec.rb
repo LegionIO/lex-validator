@@ -62,6 +62,8 @@ RSpec.describe Legion::Extensions::Validator::Runners::Validator do
     verification[:rubocop].merge!(success: false, exit_code: 1)
     verification[:success] = false
     expect(review).to include(success: false, verdict: 'rejected', status: :failed)
+    expect(result[:success]).to be(true)
+    expect(result).not_to include(status: 'task.skipped')
     expect(result.dig(:work_item, :pipeline, :stage)).to eq('validated')
     expect(review.dig(:checks, :rubocop, :parsed, :offenses)).to eq(1)
     expect(result.dig(:work_item, :pipeline, :feedback_history)).to eq([{ verdict: 'rejected', issues: review[:issues], round: 2 }])
@@ -71,6 +73,7 @@ RSpec.describe Legion::Extensions::Validator::Runners::Validator do
   %i[enabled run_tests run_lint].each do |flag|
     it "leaves validation unassessed with #{flag} disabled" do
       validation[flag] = false
+      expect(result).to include(success: true, status: 'task.skipped')
       expect(review).to include(success: false, status: :unassessed, verdict: 'rejected', measured_dimensions: [])
       expect(result.dig(:work_item, :pipeline, :stage)).to eq('validated')
       expect(review.dig(:score, :aggregate)).to be_nil
@@ -81,8 +84,22 @@ RSpec.describe Legion::Extensions::Validator::Runners::Validator do
 
   it 'cannot vouch for an external PR with local evidence alone' do
     work_item[:pipeline].merge!(pr_number: 1, review_threads: [], verified_sha: true)
+    expect(result).to include(success: true, status: 'task.skipped')
     expect(review).to include(status: :unassessed, verdict: 'rejected', skip_reason: 'pr verification unavailable')
     expect(bundler).not_to have_received(:verify_project)
+  end
+
+  it 'preserves earlier feedback without spending another round on an empty suite' do
+    prior = [{ verdict: 'rejected', issues: ['Previous failed check'], round: 1 }]
+    work_item[:pipeline][:feedback_history] = prior
+    suite[:examples] = 0
+    receipt = described_class.validate(results: Legion::JSON.dump({ work_item: work_item }), task_id: 7)
+    expect(receipt).to include(success: true, status: 'task.skipped')
+    pipeline = receipt.dig(:work_item, :pipeline)
+    expect(pipeline).to include(stage: 'validated', attempt: 2, feedback_history: prior)
+    expect(pipeline[:review_result]).to include(success: false, status: :unassessed, verdict: 'rejected')
+    expect(pipeline[:trace].last[:stage]).to eq('validator')
+    expect(bundler).to have_received(:verify_project).once
   end
 
   it 'rejects invalid validation configuration without launching any checks' do
@@ -94,6 +111,7 @@ RSpec.describe Legion::Extensions::Validator::Runners::Validator do
   it 'rejects a requested but unevaluated scan' do
     validation[:security_scan] = true
     work_item[:pipeline][:changes] = []
+    expect(result).to include(status: 'task.skipped')
     expect(review).to include(success: false, verdict: 'rejected', status: :unassessed)
     expect(review.dig(:score, :security)).to be_nil
   end

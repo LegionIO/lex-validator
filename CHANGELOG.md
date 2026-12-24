@@ -1,4 +1,12 @@
 # Changelog
 
+## [0.2.0] - 2026-12-24
+
+- Replace synthetic success with one local Exec verification per configured, trusted Ruby project. The gate requires RSpec and RuboCop evidence and rejects failed or unavailable checks.
+- Report measured dimensions, counts, exit codes and a separate unassessed status. A trusted in-process caller can score an existing Exec result without repeating checks.
+- Keep the execution runner local by excluding remote subscriptions, generated HTTP routes and MCP tools.
+- Restrict optional scans to reviewed project files and require real diffs and unanimous decisions for adversarial review. Disabled validation and unverified PRs no longer produce approvals.
+- Move thresholds, weights and review limits to extension defaults under `extensions.validator`.
+
 ## [0.1.1] - 2026-07-24
 - Implemented transition to `shipping` stage on approved verdicts to enable the final shipment runner.

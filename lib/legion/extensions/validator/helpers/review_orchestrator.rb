@@ -1,13 +1,18 @@
 # frozen_string_literal: true
 
-require 'json'
 require 'concurrent'
+require 'legion/extensions/validator/settings'
+require 'legion/json/helper'
+require 'legion/llm/inference/prompt'
 
 module Legion
   module Extensions
     module Validator
       module Helpers
         module ReviewOrchestrator
+          extend Legion::JSON::Helper
+          extend Legion::Logging::Helper
+          extend Legion::Settings::Helper
           extend self
 
           REVIEW_PROMPT_TEMPLATE = <<~PROMPT
@@ -49,11 +54,12 @@ module Legion
 
           CAPABILITY_LEVELS = %i[basic moderate reasoning].freeze
 
-          def review(work_item:, diff:, k:)
-            return { verdict: 'approved', reviews: [], merged_feedback: [] } if k.zero?
+          def review(work_item:, diff:, k:, **)
+            return unassessed(:invalid_reviewer_count) unless k.is_a?(Integer) && k.between?(1, settings[:max_reviewers])
+            return unassessed(:missing_diff) unless diff.is_a?(String) && !diff.strip.empty?
 
             exclude = build_upstream_exclusion(work_item: work_item)
-            timeout = Legion::Settings.dig(:fleet, :llm, :validator_timeout_seconds) || 120
+            timeout = settings[:validator_timeout_seconds]
 
             futures = (0...k).map do |i|
               Concurrent::Future.execute do
@@ -62,23 +68,27 @@ module Legion
             end
 
             reviews = collect_reviews(futures: futures, timeout: timeout)
-            verdict = reviews.all? { |r| r[:verdict] == 'approve' } ? 'approved' : 'rejected'
+            approved = reviews.all? { |r| r[:verdict] == 'approve' }
+            status = approved ? :passed : :failed
+            status = :unassessed if reviews.any? { |r| r[:error] }
             merged_feedback = extract_merged_feedback(reviews: reviews)
 
-            { verdict: verdict, reviews: reviews, merged_feedback: merged_feedback }
+            { success: approved, status: status, verdict: approved ? 'approved' : 'rejected', reviews: reviews, merged_feedback: merged_feedback }
           end
 
-          def parse_review_response(content:)
-            json_str = extract_json(content)
-            parsed = ::JSON.parse(json_str, symbolize_names: true)
-            validate_review(parsed)
-          rescue ::JSON::ParserError, TypeError => e
-            { verdict: 'reject', confidence: 0.0,
-              issues: ["Failed to parse review response: #{e.message}"],
-              summary: 'Review response was not valid JSON' }
+          def parse_review_response(content:, **)
+            return invalid_review unless content.is_a?(String)
+
+            parsed = json_load(extract_json(content))
+            return invalid_review unless valid_review?(parsed)
+
+            parsed.slice(:verdict, :confidence, :issues, :summary)
+          rescue Legion::JSON::ParseError => e
+            handle_exception(e, level: :warn, operation: :parse_review_response)
+            invalid_review
           end
 
-          def intent_for_reviewer(index:, base_difficulty:)
+          def intent_for_reviewer(index:, base_difficulty:, **)
             base_idx = difficulty_to_capability_index(base_difficulty)
             shifted = (base_idx + index) % CAPABILITY_LEVELS.size
             { capability: CAPABILITY_LEVELS[shifted] }
@@ -86,14 +96,25 @@ module Legion
 
           private
 
+          def unassessed(reason)
+            { success: false, status: :unassessed, error: reason, verdict: 'rejected', reviews: [], merged_feedback: [] }
+          end
+
+          def invalid_review
+            { verdict: 'reject', confidence: 0.0, error: :invalid_review,
+              issues: ['Failed to parse review response'], summary: 'Review response was invalid' }
+          end
+
           def collect_reviews(futures:, timeout:)
+            deadline = ::Process.clock_gettime(::Process::CLOCK_MONOTONIC) + timeout
             futures.each_with_index.map do |future, i|
-              result = future.value(timeout)
+              result = future.value([deadline - ::Process.clock_gettime(::Process::CLOCK_MONOTONIC), 0].max)
               next result unless result.nil?
 
               if future.rejected?
-                { verdict: 'reject', confidence: 0.0,
-                  issues: ["Reviewer #{i} raised an unhandled exception: #{future.reason&.message}"],
+                handle_exception(future.reason, level: :warn, operation: :validator_review, reviewer: i)
+                { verdict: 'reject', confidence: 0.0, error: :review_unavailable,
+                  issues: ["Reviewer #{i} unavailable"],
                   summary: 'Validator exception — fail closed' }
               else
                 timeout_review(index: i, timeout: timeout)
@@ -102,7 +123,7 @@ module Legion
           end
 
           def timeout_review(index:, timeout:)
-            { verdict: 'reject', confidence: 0.0,
+            { verdict: 'reject', confidence: 0.0, error: :timeout,
               issues: ["Reviewer #{index} timed out after #{timeout}s"],
               summary: 'Validator timeout — fail closed' }
           end
@@ -119,7 +140,7 @@ module Legion
             intent = intent_for_reviewer(index: index, base_difficulty: difficulty)
             prompt = build_review_prompt(work_item: work_item, diff: diff)
 
-            response = Legion::LLM::Prompt.dispatch(
+            response = Legion::LLM::Inference::Prompt.dispatch(
               prompt,
               schema:  REVIEW_SCHEMA,
               tools:   [],
@@ -138,12 +159,8 @@ module Legion
               }
             )
 
-            content = response.respond_to?(:message) ? response.message[:content] : response[:content]
+            content = response.is_a?(Hash) ? response[:content] : response.message[:content]
             parse_review_response(content: content)
-          rescue StandardError => e
-            { verdict: 'reject', confidence: 0.0,
-              issues: ["Reviewer #{index} failed: #{e.message}"],
-              summary: "LLM review error: #{e.message}" }
           end
 
           def build_review_prompt(work_item:, diff:)
@@ -174,12 +191,13 @@ module Legion
             content.strip
           end
 
-          def validate_review(parsed)
-            parsed[:verdict] = parsed[:verdict]&.downcase || 'reject'
-            parsed[:confidence] = (parsed[:confidence] || 0.0).to_f.clamp(0.0, 1.0)
-            parsed[:issues] = Array(parsed[:issues])
-            parsed[:summary] = parsed[:summary] || ''
-            parsed
+          def valid_review?(parsed)
+            case parsed
+            in { verdict: 'approve' | 'reject', confidence: Numeric => confidence, issues: Array => issues, summary: String }
+              confidence.between?(0, 1) && issues.all?(String) && (parsed[:verdict] == 'reject' || issues.empty?)
+            else
+              false
+            end
           end
 
           def difficulty_to_capability_index(difficulty)

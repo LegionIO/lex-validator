@@ -1,160 +1,106 @@
 # lex-validator
 
-Fleet pipeline validation for LegionIO. Receives implemented work items and runs them through a four-stage gauntlet — tests, lint, security scan, and adversarial multi-model LLM review — before rendering a verdict.
+Validator measures a trusted local Ruby project and records a verdict in a Fleet work item. RSpec and RuboCop must both pass. Optional checks can block approval. A missing report, disabled check or unverified PR can never authorize shipping.
 
-## Overview
+## Configure a local project
 
-`lex-validator` is the fourth and final stage of the LegionIO Fleet Pipeline:
+Load `lex-exec` 0.1.11 or later in the host. Disable Exec subscriptions and MCP tools before discovery, then configure a canonical project directory under `extensions.validator.projects`.
 
-```
-lex-assessor → lex-planner → lex-developer → lex-validator → ship
-                                                    ↓
-                                          (rejected) → lex-developer (feedback loop)
-```
-
-When a work item arrives, the validator runs each check in sequence. All checks must pass. Any failure produces a `rejected` verdict with structured feedback routed back to the developer for the next iteration. A passing item advances to the ship stage.
-
-## Validation Pipeline
-
-| Step | Check | Early Exit |
-|------|-------|------------|
-| 1 | **Tests** — `bundle exec rspec` via lex-exec | No |
-| 2 | **Lint** — `bundle exec rubocop` via lex-exec | No |
-| 3 | **Security scan** — per-file pattern analysis | No |
-| 4 | **PR comment check** — filter out unresolved external review comments | Yes — on unresolved human feedback |
-| 5 | **Stale diff guard** — verify PR head SHA matches developer push | Yes — on SHA mismatch |
-| 6 | **Adversarial LLM review** — k independent reviewers, unanimity required | No |
-| 7 | **Quality gate** — weighted scoring, threshold ≥ 0.8 | No |
-
-## Quality Gate
-
-Scores are composed from the check results and weighted:
-
-| Dimension | Weight | Signal |
-|-----------|--------|--------|
-| Completeness | 35% | Test pass rate |
-| Correctness | 35% | Lint clean + security clean |
-| Quality | 20% | LLM review verdict |
-| Security | 10% | Security scan clean |
-
-Weights and threshold are configurable via `Legion::Settings`:
-
-```yaml
-fleet:
-  validation:
-    quality_gate_threshold: 0.8
-    quality_weights:
-      completeness: 0.35
-      correctness: 0.35
-      quality: 0.20
-      security: 0.10
+```json
+{
+  "extensions": {
+    "exec": { "remote_invocable": false, "mcp_tools": false },
+    "validator": {
+      "projects": { "example/ruby": "/srv/reviewed/ruby" },
+      "quality_gate_threshold": 0.8,
+      "quality_weights": {
+        "completeness": 0.35,
+        "correctness": 0.35,
+        "quality": 0.20,
+        "security": 0.10
+      }
+    }
+  }
+}
 ```
 
-## Adversarial Review
+The project key is `owner/name` when the work item includes an owner, or just `name` otherwise. A work item cannot supply the checkout path, a shell command, a score or a test report. The default project list is empty. Validator keeps local dispatch available and opts out of remote subscriptions, generated HTTP routes and MCP tools.
 
-`lex-validator` runs `k` independent LLM reviewers in parallel (configurable per work item, default from `implementation.validators`). **Unanimity is required** — a single dissenting vote rejects the work item. Errors and timeouts also reject (fail closed).
+Use only projects whose source, dependencies, Gemfile and test configuration you trust. Tests and RuboCop can execute project Ruby. Keep generated proposals outside these directories until reviewed. Exec runs the full suite and, if it succeeds, full lint against the existing frozen bundle. Exec creates fresh reports under the project's `tmp/` directory and installs no dependencies.
 
-Each reviewer receives a different `intent.capability` level (`basic`, `moderate`, `reasoning`) to encourage model diversity across the review pool (MAKER approach). Upstream models from the pipeline trace are excluded to prevent same-model bias.
-
-```yaml
-fleet:
-  llm:
-    validator_timeout_seconds: 120
-```
-
-## Installation
+## Validate a work item
 
 ```ruby
-gem 'lex-validator'
-```
-
-## Usage
-
-```ruby
+require 'legion/extensions/exec'
 require 'legion/extensions/validator'
 
 result = Legion::Extensions::Validator::Runners::Validator.validate(
   work_item: {
-    work_item_id: 'uuid-001',
-    title: 'Fix sandbox timeout on macOS',
-    repo: { owner: 'LegionIO', name: 'lex-exec', language: 'ruby' },
-    config: {
-      estimated_difficulty: 0.5,
-      implementation: { validators: 3 },
-      validation: {
-        enabled: true,
-        run_tests: true,
-        run_lint: true,
-        security_scan: true,
-        adversarial_review: true
-      }
-    },
-    pipeline: {
-      stage: 'implemented',
-      trace: [],
-      attempt: 0,
-      feedback_history: [],
-      changes: ['lib/sandbox.rb'],
-      pr_number: 42,
-      branch_name: 'fleet/fix-lex-exec-42'
-    }
+    work_item_id: 'example-1',
+    repo: { owner: 'example', name: 'ruby' },
+    config: { validation: { enabled: true, run_tests: true, run_lint: true } },
+    pipeline: { stage: 'implemented', trace: [], attempt: 0, feedback_history: [] }
   }
 )
-
-result[:success]                                    # => true
-result[:work_item][:pipeline][:stage]               # => 'validated'
-result[:work_item][:pipeline][:review_result]       # => { verdict: 'approved', score: { aggregate: 0.95, ... }, ... }
-result[:work_item][:pipeline][:trace].last[:stage]  # => 'validator'
+review = result.dig(:work_item, :pipeline, :review_result)
+approved = review[:success] && review[:status] == :passed && review[:verdict] == 'approved'
 ```
 
-### Verdict shape
+The outer `success` indicates that the runner produced a decision. Only the nested review establishes approval. The runner preserves the existing trace and accepts a direct `work_item:`, relationship `results:` as a Hash or JSON string, or `args:` containing a work item.
+
+Approved work enters `shipping`. A measured rejection stays at `validated` and appends one round to `pipeline.feedback_history`. Both decisions finish the validation task so a configured relationship can inspect the review. A completed task alone cannot distinguish them.
+
+When evidence is missing, `validate` returns `status: 'task.skipped'` alongside the work item. The nested review stays `:unassessed`, the pipeline stays at `validated` and no feedback round is added. The job engine skips relationship checks and Synapse receives no success credit or penalty.
+
+| Review status | Meaning |
+|---|---|
+| `:passed` | All requested checks passed and the weighted score met the threshold. |
+| `:failed` | A measured check failed, a reviewer dissented or the score fell below the threshold. |
+| `:unassessed` | Required evidence is unavailable. The aggregate is `nil` and the verdict is rejected. |
+
+`review[:checks]` contains per-check status, exit codes and parsed counts. `review[:measured_dimensions]` names the observed scores. The gate normalizes weights over measured dimensions. A failed check blocks approval even when its weight is small.
+
+An exact tie meets the threshold. Validator normally reports three decimals. It preserves extra precision if rounding would change the decision. For example, 121 passing and 81 pending examples with clean lint, no optional checks and the default weights score about 0.799505. The review fails at 0.8.
+
+`passing?` compares the supplied aggregate and never recalculates a saved result with later weights. When calculating a new score for an additional cutoff, supply that cutoff to both calls. The gate retains any extra digits needed for either cutoff. This does not change the threshold used for project approval.
 
 ```ruby
-{
-  verdict:        'approved',   # or 'rejected'
-  score: {
-    completeness: 1.0,
-    correctness:  1.0,
-    quality:      1.0,
-    security:     1.0,
-    aggregate:    1.0
-  },
-  issues:          [],          # strings describing failures
-  merged_feedback: []           # deduplicated feedback for developer
-}
+gate = Legion::Extensions::Validator::Helpers::QualityGate
+score = gate.score(completeness: 2.fdiv(3), correctness: 1.0, quality: nil, security: nil, threshold: 0.8332)
+gate.passing?(score: score, threshold: 0.8332) # true
 ```
 
-On rejection, `pipeline.feedback_history` is appended with the round's issues, enabling the developer stage to incorporate targeted feedback on the next attempt.
+An interrupted report or an approval with outstanding issues cannot establish a pass. A confirmed failed check still supplies feedback when another check could not run.
 
-### Disabling checks
+| Dimension | Evidence |
+|---|---|
+| Completeness | Passing examples divided by all examples. Pending examples earn no credit. Empty and all-pending suites are unassessed. |
+| Correctness | RuboCop inspected at least one file, reported no offenses and exited successfully. |
+| Quality | All requested reviewers approved a real, complete diff. |
+| Security | The requested Eval scan inspected files with no findings. |
 
-Any validation check can be disabled individually:
+Set `security_scan: true` to use the optional `lex-eval` security evaluator on `pipeline.changes`. Set `adversarial_review: true` to use the configured Legion LLM with the local Git diff against HEAD for those files. Review sends that diff to the configured model. The default limits are 100 Ruby, Rake or gemspec files, 1 MiB per file, five reviewers and 120 seconds per review round. Set the reviewer count in `config.implementation.validators`. Blank or truncated diffs and unavailable reviewers block approval.
+
+Skipping validation, tests or lint leaves the item unassessed. A work item with `pipeline.pr_number` also stays unassessed because local verification cannot establish the current remote head or resolution of external review threads. A passing local result only describes the actual checkout at verification time.
+
+## Reuse an existing verification
+
+Trusted in-process callers can pass the direct result of Exec to the helper. Never accept this evidence from a model or remote request.
 
 ```ruby
-validation: {
-  enabled: true,
-  run_tests: false,        # skip rspec
-  run_lint: false,         # skip rubocop
-  security_scan: false,    # skip security scan
-  adversarial_review: false  # skip LLM review (quality score defaults to 1.0)
-}
+require 'legion/extensions/validator/helpers/quality_gate'
+
+verification = Legion::Extensions::Exec::Runners::Bundler.verify_project(path: reviewed_path)
+review = Legion::Extensions::Validator::Helpers::QualityGate.measure(verification: verification)
 ```
-
-Set `enabled: false` to skip validation entirely and return an immediate `approved` verdict.
-
-## Transport
-
-- **Exchange**: `lex.validator` (topic, durable)
-- **Queue**: `lex.validator.runners.validator` (durable, routing key `lex.validator.runners.validator.#`)
 
 ## Development
 
-```bash
+```sh
 bundle install
-bundle exec rspec        # 48 examples
-bundle exec rubocop      # 0 offenses
+mkdir -p tmp
+bundle exec rspec --format json --out tmp/rspec_results.json --format progress --out tmp/rspec_progress.txt
+bundle exec rubocop -A
 ```
-
-## License
 
 MIT

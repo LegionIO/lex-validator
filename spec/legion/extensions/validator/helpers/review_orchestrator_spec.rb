@@ -1,140 +1,101 @@
 # frozen_string_literal: true
 
 RSpec.describe Legion::Extensions::Validator::Helpers::ReviewOrchestrator do
+  include_context 'a reviewer'
+
   let(:work_item) do
     {
-      work_item_id: 'uuid-review-001',
-      title:        'Fix sandbox timeout',
-      source_ref:   'LegionIO/lex-exec#42',
-      repo:         { owner: 'LegionIO', name: 'lex-exec', language: 'ruby' },
-      config:       {
-        estimated_difficulty: 0.5,
-        implementation:       { validators: 3 }
-      },
-      pipeline:     {
-        changes:     ['lib/sandbox.rb'],
-        pr_number:   99,
-        branch_name: 'fleet/fix-lex-exec-42'
-      }
+      work_item_id: 'example-001',
+      title:        'Update tests',
+      repo:         { owner: 'example', name: 'ruby', language: 'ruby' },
+      config:       { estimated_difficulty: 0.5 },
+      pipeline:     { changes: ['lib/example.rb'] }
     }
   end
 
   describe '.review' do
-    context 'when all reviewers approve' do
-      it 'returns approved verdict' do
-        result = described_class.review(work_item: work_item, diff: '+ new code', k: 3)
-        expect(result[:verdict]).to eq('approved')
-      end
-
-      it 'includes individual reviews' do
-        result = described_class.review(work_item: work_item, diff: '+ new code', k: 3)
-        expect(result[:reviews]).to be_an(Array)
-        expect(result[:reviews].size).to eq(3)
-      end
-
-      it 'includes a merged_feedback array' do
-        result = described_class.review(work_item: work_item, diff: '+ new code', k: 3)
-        expect(result).to have_key(:merged_feedback)
-      end
+    it 'requires every reviewer to approve' do
+      result = described_class.review(work_item: work_item, diff: '+ new code', k: 3)
+      expect(result).to include(success: true, status: :passed, verdict: 'approved', merged_feedback: [])
+      expect(result[:reviews].size).to eq(3)
     end
 
-    context 'when any reviewer rejects' do
-      before do
-        call_count = 0
-        allow(Legion::LLM::Prompt).to receive(:dispatch) do |_msg, **_kwargs|
-          call_count += 1
-          if call_count == 2
-            {
-              content: <<~REVIEW
-                ```json
-                {
-                  "verdict": "reject",
-                  "confidence": 0.8,
-                  "issues": ["Missing error handling for nil input"],
-                  "summary": "The implementation lacks defensive coding."
-                }
-                ```
-              REVIEW
-            }
-          else
-            {
-              content: <<~REVIEW
-                ```json
-                {
-                  "verdict": "approve",
-                  "confidence": 0.9,
-                  "issues": [],
-                  "summary": "Looks good."
-                }
-                ```
-              REVIEW
-            }
-          end
-        end
-      end
-
-      it 'returns rejected verdict (unanimity required)' do
-        result = described_class.review(work_item: work_item, diff: '+ code', k: 3)
-        expect(result[:verdict]).to eq('rejected')
-      end
-
-      it 'includes issues from the rejecting reviewer' do
-        result = described_class.review(work_item: work_item, diff: '+ code', k: 3)
-        expect(result[:merged_feedback]).to include(match(/nil input/))
-      end
+    it 'also accepts a legacy Hash when the reviewer supplied the full response schema' do
+      allow(prompt).to receive(:dispatch).and_return({ content: Legion::JSON.dump(approval) })
+      result = described_class.review(work_item: work_item, diff: '+ new code', k: 1)
+      expect(result).to include(success: true, status: :passed, verdict: 'approved')
     end
 
-    context 'when k is 0' do
-      it 'returns approved with no reviews' do
-        result = described_class.review(work_item: work_item, diff: '+ code', k: 0)
-        expect(result[:verdict]).to eq('approved')
-        expect(result[:reviews]).to eq([])
-      end
+    it 'preserves dissent and deduplicates feedback' do
+      rejection = response_for(approval.merge(verdict: 'reject', issues: ['Needs coverage']))
+      allow(prompt).to receive(:dispatch).and_return(response_for(approval), rejection, rejection)
+      result = described_class.review(work_item: work_item, diff: '+ code', k: 3)
+      expect(result).to include(success: false, status: :failed, verdict: 'rejected', merged_feedback: ['Needs coverage'])
     end
 
-    context 'when LLM call fails' do
-      before do
-        allow(Legion::LLM::Prompt).to receive(:dispatch).and_raise(StandardError, 'LLM unavailable')
+    it 'does not count missing or excessive reviewers as approval' do
+      [0, -1, 100, '2'].each do |count|
+        result = described_class.review(work_item: work_item, diff: '+ code', k: count)
+        expect(result).to include(success: false, status: :unassessed, verdict: 'rejected', reviews: [])
       end
+      expect(prompt).not_to have_received(:dispatch)
+    end
 
-      it 'returns rejected (fail closed)' do
-        result = described_class.review(work_item: work_item, diff: '+ code', k: 1)
-        expect(result[:verdict]).to eq('rejected')
-      end
+    it 'requires a nonempty diff' do
+      result = described_class.review(work_item: work_item, diff: '  ', k: 3)
+      expect(result).to include(status: :unassessed, verdict: 'rejected', error: :missing_diff)
+      expect(prompt).not_to have_received(:dispatch)
+    end
 
-      it 'includes error in merged_feedback' do
-        result = described_class.review(work_item: work_item, diff: '+ code', k: 1)
-        expect(result[:merged_feedback]).to include(match(/LLM unavailable/))
-      end
+    it 'fails closed on a reviewer error without exposing exception text' do
+      allow(prompt).to receive(:dispatch).and_raise(RuntimeError, 'private details')
+      allow(described_class).to receive(:handle_exception)
+      result = described_class.review(work_item: work_item, diff: '+ code', k: 1)
+      expect(result).to include(success: false, status: :unassessed, verdict: 'rejected')
+      expect(result[:merged_feedback]).to eq(['Reviewer 0 unavailable'])
+      expect(described_class).to have_received(:handle_exception)
+    end
+
+    it 'distinguishes a timeout from an observed rejection' do
+      future = instance_double(Concurrent::Future, value: nil, rejected?: false)
+      allow(Concurrent::Future).to receive(:execute).and_return(future)
+      result = described_class.review(work_item: work_item, diff: '+ code', k: 1)
+      expect(result).to include(status: :unassessed, verdict: 'rejected')
+      expect(result[:merged_feedback]).to include(match(/timed out/))
     end
   end
 
   describe '.parse_review_response' do
-    it 'extracts JSON from fenced code block' do
-      content = "Here's my review:\n```json\n{\"verdict\":\"approve\",\"confidence\":0.9,\"issues\":[],\"summary\":\"Good\"}\n```"
-      result = described_class.parse_review_response(content: content)
-      expect(result[:verdict]).to eq('approve')
+    it 'extracts JSON from a fenced code block' do
+      content = "review\n\x60\x60\x60json\n#{Legion::JSON.dump(approval)}\n\x60\x60\x60"
+      expect(described_class.parse_review_response(content: content)).to eq(approval)
     end
 
-    it 'handles raw JSON without code block' do
+    it 'does not strip interruption flags from an otherwise valid approval' do
+      [{ error: 'stopped' }, { timeout: true }, { skipped: true }, { truncated: true }].each do |flags|
+        result = described_class.parse_review_response(content: Legion::JSON.dump(approval.merge(flags)))
+        expect(result).to include(verdict: 'reject', error: :invalid_review)
+      end
+    end
+
+    it 'handles a raw rejection' do
       content = '{"verdict":"reject","confidence":0.5,"issues":["Bad code"],"summary":"Needs work"}'
-      result = described_class.parse_review_response(content: content)
-      expect(result[:verdict]).to eq('reject')
+      expect(described_class.parse_review_response(content: content)).to include(verdict: 'reject', issues: ['Bad code'])
     end
 
-    it 'returns error review for unparseable content' do
-      result = described_class.parse_review_response(content: 'This is not JSON at all')
-      expect(result[:verdict]).to eq('reject')
-      expect(result[:issues]).to include(match(/parse/i))
+    it 'cannot certify a malformed or contradictory review' do
+      allow(described_class).to receive(:handle_exception)
+      [nil, 'not JSON', '[]', '{"verdict":"approve"}', Legion::JSON.dump(approval.merge(issues: ['Known issue']))].each do |content|
+        expect(described_class.parse_review_response(content: content)).to include(verdict: 'reject', error: :invalid_review)
+      end
+      expect(described_class).to have_received(:handle_exception).once
     end
   end
 
   describe '.intent_for_reviewer' do
-    it 'returns different intents for different reviewer indices' do
+    it 'varies capability across reviewers' do
       intents = (0..2).map { |i| described_class.intent_for_reviewer(index: i, base_difficulty: 0.5) }
-      capabilities = intents.map { |i| i[:capability] }
-      # At least one should differ to encourage model diversity
-      expect(capabilities.uniq.size).to be >= 1
+      expect(intents.map { |intent| intent[:capability] }).to contain_exactly(:basic, :moderate, :reasoning)
     end
   end
 end

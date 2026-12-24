@@ -1,148 +1,168 @@
 # frozen_string_literal: true
 
 RSpec.describe Legion::Extensions::Validator::Runners::Validator do
-  let(:runner) { Module.new { extend Legion::Extensions::Validator::Runners::Validator } }
+  include_context 'a configured project'
 
+  subject(:result) { described_class.validate(work_item: work_item) }
+
+  let(:review) { result.dig(:work_item, :pipeline, :review_result) }
+  let(:validation) { { enabled: true, run_tests: true, run_lint: true, security_scan: false, adversarial_review: false } }
+  let(:file) { 'lib/legion/extensions/validator/version.rb' }
   let(:work_item) do
     {
-      work_item_id: 'uuid-val-001',
-      source:       'github',
-      source_ref:   'LegionIO/lex-exec#42',
-      title:        'Fix sandbox timeout on macOS',
-      description:  'The exec sandbox times out after 30s',
-      repo:         { owner: 'LegionIO', name: 'lex-exec', default_branch: 'main', language: 'ruby' },
-      config:       {
-        priority:             :medium,
-        complexity:           :moderate_feature,
-        estimated_difficulty: 0.5,
-        implementation:       { solvers: 1, validators: 3, max_iterations: 5 },
-        validation:           {
-          enabled:            true,
-          run_tests:          true,
-          run_lint:           true,
-          security_scan:      true,
-          adversarial_review: true,
-          reviewer_models:    nil
-        },
-        feedback:             { drain_enabled: true, max_drain_rounds: 3, summarize_after: 2 }
-      },
-      pipeline:     {
-        stage:            'implemented',
-        trace:            [
-          { stage: 'assessor', node: 'test' },
-          { stage: 'planner', node: 'test' },
-          { stage: 'developer', node: 'test' }
-        ],
-        attempt:          0,
-        feedback_history: [],
-        plan:             { approach: 'Fix timeout', files_to_modify: [{ path: 'lib/sandbox.rb' }] },
-        changes:          ['lib/sandbox.rb', 'spec/sandbox_spec.rb'],
-        review_result:    nil,
-        pr_number:        99,
-        branch_name:      'fleet/fix-lex-exec-42',
-        context_ref:      'fleet:context:uuid-val-001'
-      }
+      work_item_id: 'validation-1',
+      title:        'Update the version',
+      repo:         { owner: 'example', name: 'ruby', language: 'ruby' },
+      config:       { implementation: { validators: 2 }, validation: validation },
+      pipeline:     { stage: 'implemented', trace: [{ stage: 'developer' }], changes: [file], attempt: 2, feedback_history: [] }
     }
   end
 
-  describe '#validate' do
-    it 'returns success' do
-      result = runner.validate(work_item: work_item)
-      expect(result[:success]).to be true
+  it 'keeps project execution local and exposes only validate as a runner operation' do
+    expect(Legion::Extensions::Validator.remote_invocable?).to be(false)
+    expect(Legion::Extensions::Validator.mcp_tools?).to be(false)
+    expect(described_class.public_instance_methods(false)).to eq([:validate])
+    expect(described_class.methods(false)).to be_empty
+    expect(described_class.skip_routes).to eq([:validate])
+  end
+
+  it 'obtains a single fresh report and preserves the pipeline without mutating the input' do
+    expect(review).to include(success: true, status: :passed, verdict: 'approved', issues: [])
+    expect(result[:success]).to be(true)
+    expect(result.dig(:work_item, :pipeline, :stage)).to eq('shipping')
+    expect(result.dig(:work_item, :pipeline, :trace).map { |entry| entry[:stage] }).to eq(%w[developer validator])
+    expect(work_item.dig(:pipeline, :stage)).to eq('implemented')
+    expect(work_item.dig(:pipeline, :trace).size).to eq(1)
+    expect(bundler).to have_received(:verify_project).once
+  end
+
+  it 'supports JSON relationship results and direct args' do
+    payload = { work_item: work_item }
+    from_results = described_class.validate(results: Legion::JSON.dump(payload))
+    from_args = described_class.validate(args: payload)
+    expect(from_results.dig(:work_item, :pipeline, :review_result)).to eq(from_args.dig(:work_item, :pipeline, :review_result))
+  end
+
+  it 'ignores supplied paths, reports and scores' do
+    work_item[:repo][:name] = 'unknown'
+    work_item[:pipeline].merge!(worktree_path: project, verification: verification, review_result: { verdict: 'approved' })
+    response = described_class.validate(work_item: work_item, path: project, verification: verification, score: 1.0)
+    expect(response.dig(:work_item, :pipeline, :review_result)).to include(success: false, status: :unassessed, verdict: 'rejected')
+    expect(bundler).not_to have_received(:verify_project)
+  end
+
+  it 'requires explicit operator approval for the repository owner' do
+    work_item[:repo][:owner] = 'another'
+    expect(review[:status]).to eq(:unassessed)
+    expect(bundler).not_to have_received(:verify_project)
+  end
+
+  it 'sends a score below the cutoff to corrective feedback even when it rounds up to the threshold' do
+    suite.merge!(examples: 202, pending: 81)
+    expect(review).to include(status: :failed, verdict: 'rejected', success: false)
+    expect(review.dig(:score, :aggregate)).to be < 0.8
+    expect(result[:success]).to be(true)
+    expect(result.dig(:work_item, :pipeline, :stage)).to eq('validated')
+    expect(result.dig(:work_item, :pipeline, :feedback_history).size).to eq(1)
+  end
+
+  it 'returns actual failing check counts and appends an unsuccessful feedback round' do
+    lint.merge!(offenses: 1, clean: false)
+    verification[:rubocop].merge!(success: false, exit_code: 1)
+    verification[:success] = false
+    expect(review).to include(success: false, verdict: 'rejected', status: :failed)
+    expect(result[:success]).to be(true)
+    expect(result).not_to include(status: 'task.skipped')
+    expect(result.dig(:work_item, :pipeline, :stage)).to eq('validated')
+    expect(review.dig(:checks, :rubocop, :parsed, :offenses)).to eq(1)
+    expect(result.dig(:work_item, :pipeline, :feedback_history)).to eq([{ verdict: 'rejected', issues: review[:issues], round: 2 }])
+    expect(work_item.dig(:pipeline, :feedback_history)).to be_empty
+  end
+
+  %i[enabled run_tests run_lint].each do |flag|
+    it "leaves validation unassessed with #{flag} disabled" do
+      validation[flag] = false
+      expect(result).to include(success: true, status: 'task.skipped')
+      expect(review).to include(success: false, status: :unassessed, verdict: 'rejected', measured_dimensions: [])
+      expect(result.dig(:work_item, :pipeline, :stage)).to eq('validated')
+      expect(review.dig(:score, :aggregate)).to be_nil
+      expect(review[:skip_reason]).not_to be_empty
+      expect(bundler).not_to have_received(:verify_project)
+    end
+  end
+
+  it 'cannot vouch for an external PR with local evidence alone' do
+    work_item[:pipeline].merge!(pr_number: 1, review_threads: [], verified_sha: true)
+    expect(result).to include(success: true, status: 'task.skipped')
+    expect(review).to include(status: :unassessed, verdict: 'rejected', skip_reason: 'pr verification unavailable')
+    expect(bundler).not_to have_received(:verify_project)
+  end
+
+  it 'preserves earlier feedback without spending another round on an empty suite' do
+    prior = [{ verdict: 'rejected', issues: ['Previous failed check'], round: 1 }]
+    work_item[:pipeline][:feedback_history] = prior
+    suite[:examples] = 0
+    receipt = described_class.validate(results: Legion::JSON.dump({ work_item: work_item }), task_id: 7)
+    expect(receipt).to include(success: true, status: 'task.skipped')
+    pipeline = receipt.dig(:work_item, :pipeline)
+    expect(pipeline).to include(stage: 'validated', attempt: 2, feedback_history: prior)
+    expect(pipeline[:review_result]).to include(success: false, status: :unassessed, verdict: 'rejected')
+    expect(pipeline[:trace].last[:stage]).to eq('validator')
+    expect(bundler).to have_received(:verify_project).once
+  end
+
+  it 'rejects invalid validation configuration without launching any checks' do
+    validation[:adversarial_review] = 'false'
+    expect(review).to include(status: :unassessed, skip_reason: 'invalid validation config')
+    expect(bundler).not_to have_received(:verify_project)
+  end
+
+  it 'rejects a requested but unevaluated scan' do
+    validation[:security_scan] = true
+    work_item[:pipeline][:changes] = []
+    expect(result).to include(status: 'task.skipped')
+    expect(review).to include(success: false, verdict: 'rejected', status: :unassessed)
+    expect(review.dig(:score, :security)).to be_nil
+  end
+
+  it 'rejects a real finding even if the weighted score meets the threshold' do
+    validation[:security_scan] = true
+    plugin = stub_const('Legion::Extensions::Eval::Evaluators::SecurityEvaluator', Class.new)
+    allow(plugin).to receive(:new).and_return(double(check: { passed: false, flagged: [{ line: 1, pattern: :example }] }))
+    expect(review).to include(success: false, verdict: 'rejected', status: :failed)
+    expect(review.dig(:score, :security)).to eq(0.0)
+    expect(review.dig(:score, :aggregate)).to be > 0.8
+  end
+
+  context 'with adversarial review' do
+    include_context 'a reviewer'
+
+    let(:git) { stub_const('Legion::Extensions::Exec::Runners::Git', Module.new) }
+    let(:diff) { { success: true, truncated: false, stdout: '+ revised version' } }
+
+    before do
+      validation[:adversarial_review] = true
+      allow(git).to receive(:diff).with(path: project, files: [file], ref: 'HEAD').and_return(diff)
     end
 
-    it 'sets pipeline stage to validated' do
-      result = runner.validate(work_item: work_item)
-      expect(result[:work_item][:pipeline][:stage]).to eq('validated')
+    it 'requests reviewers using the actual local diff' do
+      expect(review).to include(success: true, verdict: 'approved')
+      expect(review.dig(:score, :quality)).to eq(1.0)
+      expect(prompt).to have_received(:dispatch).with(include('+ revised version'), any_args).twice
     end
 
-    it 'sets pipeline.review_result with verdict' do
-      result = runner.validate(work_item: work_item)
-      review = result[:work_item][:pipeline][:review_result]
-      expect(review[:verdict]).to eq('approved').or eq('rejected')
+    it 'does not review truncated diffs or accept caller-provided diffs' do
+      diff[:truncated] = true
+      work_item[:pipeline][:diff] = 'proposed'
+      expect(review).to include(status: :unassessed, verdict: 'rejected')
+      expect(review.dig(:score, :quality)).to be_nil
+      expect(prompt).not_to have_received(:dispatch)
     end
 
-    it 'includes a quality gate score' do
-      result = runner.validate(work_item: work_item)
-      review = result[:work_item][:pipeline][:review_result]
-      expect(review[:score]).to be_a(Hash)
-      expect(review[:score]).to have_key(:aggregate)
-    end
-
-    it 'adds a trace entry for validator' do
-      result = runner.validate(work_item: work_item)
-      trace = result[:work_item][:pipeline][:trace]
-      expect(trace.last[:stage]).to eq('validator')
-    end
-
-    it 'preserves existing trace entries' do
-      result = runner.validate(work_item: work_item)
-      trace = result[:work_item][:pipeline][:trace]
-      expect(trace.size).to eq(4)
-    end
-
-    context 'when tests are disabled' do
-      let(:no_test_item) do
-        work_item.merge(
-          config: work_item[:config].merge(
-            validation: work_item[:config][:validation].merge(run_tests: false)
-          )
-        )
-      end
-
-      it 'still returns success' do
-        result = runner.validate(work_item: no_test_item)
-        expect(result[:success]).to be true
-      end
-    end
-
-    context 'when adversarial review is disabled' do
-      let(:no_review_item) do
-        work_item.merge(
-          config: work_item[:config].merge(
-            validation: work_item[:config][:validation].merge(adversarial_review: false)
-          )
-        )
-      end
-
-      it 'still returns a verdict' do
-        result = runner.validate(work_item: no_review_item)
-        expect(result[:work_item][:pipeline][:review_result][:verdict]).not_to be_nil
-      end
-    end
-
-    context 'when all reviewers approve' do
-      it 'returns approved verdict' do
-        result = runner.validate(work_item: work_item)
-        expect(result[:work_item][:pipeline][:review_result][:verdict]).to eq('approved')
-      end
-    end
-
-    context 'when validation disabled entirely' do
-      let(:disabled_item) do
-        work_item.merge(
-          config: work_item[:config].merge(
-            validation: work_item[:config][:validation].merge(enabled: false)
-          )
-        )
-      end
-
-      it 'returns approved with skip reason' do
-        result = runner.validate(work_item: disabled_item)
-        expect(result[:work_item][:pipeline][:review_result][:verdict]).to eq('approved')
-      end
-    end
-
-    it 'appends to feedback_history on rejection' do
-      allow(Legion::LLM::Prompt).to receive(:dispatch).and_return(
-        {
-          content: '```json
-{"verdict":"reject","confidence":0.8,"issues":["Bad code"],"summary":"Needs work"}
-```'
-        }
-      )
-      result = runner.validate(work_item: work_item)
-      expect(result[:work_item][:pipeline][:feedback_history]).not_to be_empty if result[:work_item][:pipeline][:review_result][:verdict] == 'rejected'
+    it 'cannot override a dissent with a passing score' do
+      allow(prompt).to receive(:dispatch).and_return(response_for(approval.merge(verdict: 'reject', issues: ['Missing coverage'])))
+      expect(review).to include(success: false, verdict: 'rejected', status: :failed)
+      expect(review[:merged_feedback]).to include('Missing coverage')
     end
   end
 end

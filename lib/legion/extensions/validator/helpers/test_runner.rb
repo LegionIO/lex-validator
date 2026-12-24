@@ -1,54 +1,116 @@
 # frozen_string_literal: true
 
+require 'legion/extensions/validator/settings'
+require 'legion/extensions/validator/helpers/checks'
+
 module Legion
   module Extensions
     module Validator
       module Helpers
         module TestRunner
-          module_function
+          extend Legion::Settings::Helper
+          extend Legion::Logging::Helper
+          extend self
 
-          def run_tests(worktree_path:, **_kwargs)
-            # In production, delegates to:
-            #   Legion::Extensions::Exec::Runners::Bundler.exec_rspec(path: worktree_path)
-            # Stubbed here — depends on lex-exec being available.
-            # Phase 1: Ruby only (bundle exec rspec).
-            {
-              success:       true,
-              total:         0,
-              passed:        0,
-              failures:      0,
-              pass_rate:     1.0,
-              output:        '',
-              worktree_path: worktree_path
-            }
+          def project_path(repo:, **)
+            return unless repo.is_a?(Hash) && repo[:name].is_a?(String)
+
+            segments = [repo[:owner], repo[:name]].compact
+            return unless segments.all? { |part| part.is_a?(String) && part.match?(/\A[\w.-]+\z/) }
+
+            projects = settings[:projects]
+            key = segments.join('/')
+            projects[key.to_sym] || projects[key]
           end
 
-          def run_lint(worktree_path:, **_kwargs)
-            # In production, delegates to:
-            #   Legion::Extensions::Exec::Runners::Bundler.exec_rubocop(path: worktree_path)
-            # Stubbed here — depends on lex-exec being available.
-            # Phase 1: Ruby only (bundle exec rubocop).
-            {
-              success:       true,
-              offenses:      0,
-              clean:         true,
-              output:        '',
-              worktree_path: worktree_path
-            }
+          def verify_project(worktree_path:, **)
+            return { success: false, error: :unapproved_project } unless approved?(worktree_path)
+
+            # Optional lex-exec 0.1.11+ supplies a bounded, local-only frozen-bundle check.
+            unless defined?(Legion::Extensions::Exec::Runners::Bundler) && Legion::Extensions::Exec::Runners::Bundler.respond_to?(:verify_project)
+              return { success: false, error: :exec_unavailable }
+            end
+
+            result = Legion::Extensions::Exec::Runners::Bundler.verify_project(path: worktree_path)
+            result.is_a?(Hash) ? result : { success: false, error: :invalid_report }
           end
 
-          def run_security_scan(file_paths:, worktree_path:, **_kwargs)
-            # In production, delegates to:
-            #   Legion::Extensions::Eval::Evaluators::SecurityEvaluator.new.check(code: content)
-            # for each changed file. Phase 1: Ruby-only patterns.
-            # For non-Ruby repos, skip and note in review.
-            {
-              success:       true,
-              findings:      [],
-              clean:         true,
-              files_scanned: file_paths.size,
-              worktree_path: worktree_path
-            }
+          def run_tests(worktree_path:, **)
+            result = verify_project(worktree_path: worktree_path)
+            check = Legion::Extensions::Validator::Helpers::Checks.rspec(report: result[:rspec])
+            counts = check[:parsed] || {}
+            passed = counts[:examples] - counts[:pending] - counts[:failures] if check[:parsed]
+            check.merge(total: counts[:examples], passed: passed, failures: counts[:failures],
+                        pass_rate: Legion::Extensions::Validator::Helpers::Checks.pass_rate(check: check),
+                        output: nil, worktree_path: worktree_path)
+          end
+
+          def run_lint(worktree_path:, **)
+            result = verify_project(worktree_path: worktree_path)
+            check = Legion::Extensions::Validator::Helpers::Checks.rubocop(report: result[:rubocop])
+            check.merge(offenses: check.dig(:parsed, :offenses), clean: check[:success], output: nil, worktree_path: worktree_path)
+          end
+
+          def run_security_scan(file_paths:, worktree_path:, **)
+            unavailable = { success: false, status: :unassessed, findings: [], clean: false, files_scanned: 0 }
+            return unavailable.merge(error: :invalid_files) unless valid_files?(worktree_path: worktree_path, file_paths: file_paths)
+            return unavailable.merge(error: :evaluator_unavailable) unless defined?(Legion::Extensions::Eval::Evaluators::SecurityEvaluator)
+
+            evaluator = Legion::Extensions::Eval::Evaluators::SecurityEvaluator.new
+            findings = file_paths.uniq.flat_map do |file|
+              code = File.binread(File.join(worktree_path, file), settings[:max_file_bytes] + 1)
+              return unavailable.merge(error: :invalid_files) if code.bytesize > settings[:max_file_bytes] || code.empty?
+
+              result = evaluator.check(code: code)
+              return unavailable.merge(error: :invalid_scan) unless valid_scan?(result)
+
+              result[:flagged].map { |finding| { path: file, line: finding[:line], pattern: finding[:pattern] } }
+            end
+            clean = findings.empty?
+            { success: clean, status: clean ? :passed : :failed, findings: findings, clean: clean, files_scanned: file_paths.uniq.size }
+          rescue IOError, SystemCallError => e
+            handle_exception(e, level: :warn, operation: :validator_scan)
+            unavailable.merge(error: :unreadable_file)
+          end
+
+          def review_diff(worktree_path:, file_paths:, **)
+            return unless valid_files?(worktree_path: worktree_path, file_paths: file_paths)
+            return unless defined?(Legion::Extensions::Exec::Runners::Git)
+
+            result = Legion::Extensions::Exec::Runners::Git.diff(path: worktree_path, files: file_paths, ref: 'HEAD')
+            return unless result.is_a?(Hash) && result[:success] == true && result[:truncated] == false && result[:stdout].is_a?(String)
+
+            result[:stdout] unless result[:stdout].strip.empty?
+          end
+
+          private
+
+          def approved?(path)
+            path.is_a?(String) && !path.include?("\0") && File.absolute_path?(path) && settings[:projects].value?(path) &&
+              File.directory?(path) && File.realpath(path) == path
+          rescue SystemCallError => e
+            handle_exception(e, level: :warn, operation: :validator_project)
+            false
+          end
+
+          def valid_files?(worktree_path:, file_paths:)
+            return false unless approved?(worktree_path) && file_paths.is_a?(Array) && file_paths.size.between?(1, settings[:max_files])
+
+            file_paths.all? do |file|
+              next false unless file.is_a?(String) && file.match?(%r{\A[\w./-]+\.(?:rb|rake|gemspec)\z})
+              next false if file.start_with?('/') || file.split('/').intersect?(%w[. ..])
+
+              path = File.join(worktree_path, file)
+              File.file?(path) && File.realpath(path) == path && File.size(path) <= settings[:max_file_bytes]
+            end
+          rescue SystemCallError => e
+            handle_exception(e, level: :warn, operation: :validator_files)
+            false
+          end
+
+          def valid_scan?(result)
+            result.is_a?(Hash) && result[:flagged].is_a?(Array) && result[:passed] == result[:flagged].empty? &&
+              result[:flagged].all? { |finding| finding.is_a?(Hash) && finding[:line].is_a?(Integer) && finding[:pattern].is_a?(Symbol) }
           end
         end
       end

@@ -1,4 +1,27 @@
 # Changelog
 
+## [0.2.3] - 2026-12-24
+
+- Compare saved aggregates directly against explicit thresholds. Changing the weights no longer alters an earlier decision.
+- Allow `score` to preserve precision for an additional cutoff while keeping the configured decision and ordinary three-decimal display.
+
+## [0.2.2] - 2026-12-24
+
+- Keep the full score when rounding would flip an approval or a rejection. Count exact ties as meeting the configured threshold.
+- Treat interrupted checks and inconsistent reviewer approvals as unassessed. Preserve measured failures for feedback.
+
+## [0.2.1] - 2026-12-24
+
+- Report unassessed reviews to the job engine as `task.skipped`. Preserve earlier feedback without opening a new round or claiming completion. A measured rejection still supplies feedback.
+- Exclude temporary reports and the local RSpec status file from the package.
+
+## [0.2.0] - 2026-12-24
+
+- Replace synthetic success with one local Exec verification per configured, trusted Ruby project. The gate requires RSpec and RuboCop evidence and rejects failed or unavailable checks.
+- Report measured dimensions, counts, exit codes and a separate unassessed status. A trusted in-process caller can score an existing Exec result without repeating checks.
+- Keep the execution runner local by excluding remote subscriptions, generated HTTP routes and MCP tools.
+- Restrict optional scans to reviewed project files and require real diffs and unanimous decisions for adversarial review. Disabled validation and unverified PRs no longer produce approvals.
+- Move thresholds, weights and review limits to extension defaults under `extensions.validator`.
+
 ## [0.1.1] - 2026-07-24
 - Implemented transition to `shipping` stage on approved verdicts to enable the final shipment runner.

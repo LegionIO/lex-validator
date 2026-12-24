@@ -57,6 +57,15 @@ RSpec.describe Legion::Extensions::Validator::Runners::Validator do
     expect(bundler).not_to have_received(:verify_project)
   end
 
+  it 'sends a score below the cutoff to corrective feedback even when it rounds up to the threshold' do
+    suite.merge!(examples: 202, pending: 81)
+    expect(review).to include(status: :failed, verdict: 'rejected', success: false)
+    expect(review.dig(:score, :aggregate)).to be < 0.8
+    expect(result[:success]).to be(true)
+    expect(result.dig(:work_item, :pipeline, :stage)).to eq('validated')
+    expect(result.dig(:work_item, :pipeline, :feedback_history).size).to eq(1)
+  end
+
   it 'returns actual failing check counts and appends an unsuccessful feedback round' do
     lint.merge!(offenses: 1, clean: false)
     verification[:rubocop].merge!(success: false, exit_code: 1)

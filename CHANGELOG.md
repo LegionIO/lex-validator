@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.2.2] - 2026-12-24
+
+- Keep the full score when rounding would flip an approval or a rejection. Count exact ties as meeting the configured threshold.
+- Treat interrupted checks and inconsistent reviewer approvals as unassessed. Preserve measured failures for feedback.
+
 ## [0.2.1] - 2026-12-24
 
 - Report unassessed reviews to the job engine as `task.skipped`. Preserve earlier feedback without opening a new round or claiming completion. A measured rejection still supplies feedback.

@@ -43,18 +43,36 @@ module Legion
 
           def score(completeness:, correctness:, quality:, security:, **)
             values = { completeness: completeness, correctness: correctness, quality: quality, security: security }
-            weights = settings[:quality_weights]
-            active = values.compact
-            total = active.sum { |key, _| weights.fetch(key) }
-            weighted = active.sum { |key, value| value * weights.fetch(key) }
-            values.merge(aggregate: total.positive? ? weighted.fdiv(total).round(3) : nil)
+            aggregate = weighted_score(values: values)
+
+            # Preserve the compact score except where it would change the decision.
+            display = aggregate&.round(3)
+            threshold = settings[:quality_gate_threshold]
+            display = aggregate if aggregate && (aggregate >= threshold) != (display >= threshold)
+            values.merge(aggregate: display)
           end
 
           def passing?(score:, threshold: nil, **)
-            score[:aggregate].is_a?(Numeric) && score[:aggregate] >= (threshold || settings[:quality_gate_threshold])
+            aggregate = score[:aggregate]
+            return false unless aggregate.is_a?(Numeric)
+
+            # A caller may compare the same score against a different cutoff.
+            if threshold && (score in { completeness: Numeric | nil, correctness: Numeric | nil, quality: Numeric | nil, security: Numeric | nil })
+              original = weighted_score(values: score.slice(:completeness, :correctness, :quality, :security))
+              aggregate = original if original&.round(3) == aggregate
+            end
+            aggregate >= (threshold || settings[:quality_gate_threshold])
           end
 
           private
+
+          def weighted_score(values:)
+            active = values.compact
+            weights = settings[:quality_weights].slice(*active.keys).transform_values(&:rationalize)
+            total = weights.values.sum
+            weighted = active.sum { |key, value| value.rationalize * weights.fetch(key) }
+            weighted.fdiv(total) if total.positive?
+          end
 
           def checked_scan(scan)
             case scan
@@ -62,7 +80,7 @@ module Legion
               scan.slice(:success, :status, :error)
             in { status: :passed | :failed, success: true | false, files_scanned: Integer => count, findings: Array => findings, clean: true | false }
               expected = findings.empty? ? :passed : :failed
-              if count.positive? && scan[:status] == expected && scan[:clean] == findings.empty? && scan[:success] == findings.empty?
+              if complete?(scan) && count.positive? && scan[:status] == expected && scan[:clean] == findings.empty? && scan[:success] == findings.empty?
                 return scan.slice(:success, :status, :files_scanned, :clean, :findings)
               end
 
@@ -77,10 +95,9 @@ module Legion
             in { status: :unassessed, success: false }
               review.slice(:success, :status, :error, :merged_feedback)
             in { status: :passed | :failed, success: true | false, reviews: Array => reviews }
-              verdicts = %w[approve reject]
-              valid = reviews.any? && reviews.all? { |item| item.is_a?(Hash) && verdicts.include?(item[:verdict]) && !item[:error] }
-              approved = reviews.all? { |item| item[:verdict] == 'approve' } if valid
-              if valid && review[:success] == approved && review[:status] == (approved ? :passed : :failed)
+              valid = complete?(review) && reviews.any? &&
+                      reviews.all? { |item| Legion::Extensions::Validator::Helpers::Checks.valid_review?(parsed: item) }
+              if valid && consistent?(review: review, approved: reviews.all? { |item| item[:verdict] == 'approve' })
                 return review.slice(:success, :status, :merged_feedback).merge(reviewers: reviews.size)
               end
 
@@ -88,6 +105,13 @@ module Legion
             else
               { success: false, status: :unassessed, error: :invalid_review }
             end
+          end
+
+          def consistent?(review:, approved:)
+            return false unless review[:success] == approved && review[:status] == (approved ? :passed : :failed)
+            return false if review.key?(:verdict) && review[:verdict] != (approved ? 'approved' : 'rejected')
+
+            !approved || (Array(review[:merged_feedback]).empty? && Array(review[:issues]).empty?)
           end
 
           def binary_score(check)
@@ -109,7 +133,11 @@ module Legion
           end
 
           def verified?(verification)
-            verification[:success] == true && verification[:error].nil? && !verification[:timeout] && !verification[:truncated] && !verification[:skipped]
+            verification[:success] == true && complete?(verification)
+          end
+
+          def complete?(check)
+            check[:error].nil? && !Legion::Extensions::Validator::Helpers::Checks.interrupted?(report: check)
           end
 
           def feedback(checks:, verification:)

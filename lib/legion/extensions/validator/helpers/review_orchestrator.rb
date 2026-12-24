@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'concurrent'
+require 'legion/extensions/validator/helpers/checks'
 require 'legion/extensions/validator/settings'
 require 'legion/json/helper'
 require 'legion/llm/inference/prompt'
@@ -80,7 +81,7 @@ module Legion
             return invalid_review unless content.is_a?(String)
 
             parsed = json_load(extract_json(content))
-            return invalid_review unless valid_review?(parsed)
+            return invalid_review unless Legion::Extensions::Validator::Helpers::Checks.valid_review?(parsed: parsed)
 
             parsed.slice(:verdict, :confidence, :issues, :summary)
           rescue Legion::JSON::ParseError => e
@@ -189,15 +190,6 @@ module Legion
             return match[1].strip if match
 
             content.strip
-          end
-
-          def valid_review?(parsed)
-            case parsed
-            in { verdict: 'approve' | 'reject', confidence: Numeric => confidence, issues: Array => issues, summary: String }
-              confidence.between?(0, 1) && issues.all?(String) && (parsed[:verdict] == 'reject' || issues.empty?)
-            else
-              false
-            end
           end
 
           def difficulty_to_capability_index(difficulty)

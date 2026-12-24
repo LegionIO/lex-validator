@@ -60,6 +60,10 @@ When evidence is missing, `validate` returns `status: 'task.skipped'` alongside 
 
 `review[:checks]` contains per-check status, exit codes and parsed counts. `review[:measured_dimensions]` names the observed scores. The gate normalizes weights over measured dimensions. A failed check blocks approval even when its weight is small.
 
+An exact tie meets the threshold. Validator normally reports three decimals. It preserves extra precision if rounding would change the decision. For example, 121 passing and 81 pending examples with clean lint, no optional checks and the default weights score about 0.799505. The review fails at 0.8.
+
+An interrupted report or an approval with outstanding issues cannot establish a pass. A confirmed failed check still supplies feedback when another check could not run.
+
 | Dimension | Evidence |
 |---|---|
 | Completeness | Passing examples divided by all examples. Pending examples earn no credit. Empty and all-pending suites are unassessed. |

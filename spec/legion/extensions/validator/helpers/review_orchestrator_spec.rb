@@ -71,6 +71,13 @@ RSpec.describe Legion::Extensions::Validator::Helpers::ReviewOrchestrator do
       expect(described_class.parse_review_response(content: content)).to eq(approval)
     end
 
+    it 'does not strip interruption flags from an otherwise valid approval' do
+      [{ error: 'stopped' }, { timeout: true }, { skipped: true }, { truncated: true }].each do |flags|
+        result = described_class.parse_review_response(content: Legion::JSON.dump(approval.merge(flags)))
+        expect(result).to include(verdict: 'reject', error: :invalid_review)
+      end
+    end
+
     it 'handles a raw rejection' do
       content = '{"verdict":"reject","confidence":0.5,"issues":["Bad code"],"summary":"Needs work"}'
       expect(described_class.parse_review_response(content: content)).to include(verdict: 'reject', issues: ['Bad code'])

@@ -97,6 +97,14 @@ RSpec.describe Legion::Extensions::Validator::Helpers::QualityGate do
       expect(described_class.passing?(score: score)).to be false
     end
 
+    it 'uses a custom cutoff against the measured dimensions without changing aggregate-only callers' do
+      score = described_class.score(completeness: 2.fdiv(3), correctness: 1.0, quality: nil, security: nil)
+      expect(score[:aggregate]).to eq(0.833)
+      expect(described_class.passing?(score: score, threshold: 0.8332)).to be(true)
+      expect(described_class.passing?(score: score, threshold: 0.8334)).to be(false)
+      expect(described_class.passing?(score: { aggregate: 0.833 }, threshold: 0.8332)).to be(false)
+    end
+
     it 'uses custom threshold when provided' do
       score = described_class.score(completeness: 0.6, correctness: 0.6, quality: 0.6, security: 0.6)
       expect(described_class.passing?(score: score, threshold: 0.5)).to be true
@@ -122,6 +130,50 @@ RSpec.describe Legion::Extensions::Validator::Helpers::QualityGate do
       expect(measured[:score]).to eq(completeness: 0.75, correctness: 1.0, quality: nil, security: nil, aggregate: 0.875)
       expect(measured.dig(:checks, :rspec, :parsed)).to eq(suite)
       expect(measured.dig(:checks, :rubocop, :parsed)).to eq(lint)
+    end
+
+    it 'preserves the true side of the cutoff, including exact ties, when reporting the score' do
+      [[202, 81, 0.8, false], [5, 2, 0.8, true], [9, 3, 0.8332, true], [2001, 1, 1.0, false]].each do |count, pending, cutoff, expected|
+        suite.merge!(examples: count, pending: pending)
+        Legion::Settings.with_overlay(extensions: { validator: { quality_gate_threshold: cutoff } }) do
+          result = described_class.measure(verification: verification)
+          expect(result[:success]).to be(expected)
+          expect(result[:status]).to eq(expected ? :passed : :failed)
+          expect(result.dig(:score, :aggregate) >= cutoff).to be(expected)
+          expect(described_class.passing?(score: result[:score])).to be(expected)
+        end
+      end
+    end
+
+    it 'withholds a cancelled run and a clean exit with incompatible completion metadata' do
+      missing = [{ skip_reason: 'waiting' }, { success: false }, { error: :unverified_checks }]
+      missing.each do |fields|
+        report = verification.merge(rspec: verification[:rspec].merge(fields))
+        expect(described_class.measure(verification: report)).to include(status: :unassessed, success: false)
+      end
+      expect(described_class.measure(verification: verification.merge(skip_reason: 'waiting'))).to include(status: :unassessed)
+    end
+
+    it 'requires complete scan results even with an explicit approval' do
+      clean = { status: :passed, success: true, files_scanned: 2, findings: [], clean: true }
+      expect(described_class.measure(verification: verification, security: clean)).to include(status: :passed)
+      [{ timeout: true }, { truncated: true }, { skipped: true }, { error: :unavailable }].each do |interruption|
+        result = described_class.measure(verification: verification, security: clean.merge(interruption))
+        expect(result).to include(status: :unassessed, success: false)
+        expect(result.dig(:score, :aggregate)).to be_nil
+      end
+    end
+
+    it 'requires the complete panel and its verdict to agree with every reviewer' do
+      decision = { verdict: 'approve', confidence: 0.9, issues: [], summary: 'Clear.' }
+      panel = { status: :passed, success: true, verdict: 'approved', reviews: [decision] }
+      expect(described_class.measure(verification: verification, review: panel)).to include(status: :passed)
+      [{ verdict: 'rejected' }, { issues: ['Unsettled'] }, { merged_feedback: ['Missing evidence'] }, { timeout: true }, { error: :timeout },
+       { reviews: [decision.merge(issues: ['Missing evidence'])] }, { reviews: [decision.except(:summary)] }].each do |fields|
+        result = described_class.measure(verification: verification, review: panel.merge(fields))
+        expect(result).to include(status: :unassessed, verdict: 'rejected')
+        expect(result.dig(:score, :quality)).to be_nil
+      end
     end
 
     it 'honors the configured threshold' do

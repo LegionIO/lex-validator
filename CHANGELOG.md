@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.2.3] - 2026-12-24
+
+- Compare saved aggregates directly against explicit thresholds. Changing the weights no longer alters an earlier decision.
+- Allow `score` to preserve precision for an additional cutoff while keeping the configured decision and ordinary three-decimal display.
+
 ## [0.2.2] - 2026-12-24
 
 - Keep the full score when rounding would flip an approval or a rejection. Count exact ties as meeting the configured threshold.

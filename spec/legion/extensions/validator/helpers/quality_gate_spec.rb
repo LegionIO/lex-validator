@@ -97,12 +97,41 @@ RSpec.describe Legion::Extensions::Validator::Helpers::QualityGate do
       expect(described_class.passing?(score: score)).to be false
     end
 
-    it 'uses a custom cutoff against the measured dimensions without changing aggregate-only callers' do
-      score = described_class.score(completeness: 2.fdiv(3), correctness: 1.0, quality: nil, security: nil)
-      expect(score[:aggregate]).to eq(0.833)
+    it 'keeps the precision needed for a custom cutoff without changing ordinary display precision' do
+      values = { completeness: 2.fdiv(3), correctness: 1.0, quality: nil, security: nil }
+      expect(described_class.score(**values)[:aggregate]).to eq(0.833)
+      score = described_class.score(**values, threshold: 0.8332)
+      expect(score[:aggregate]).to be > 0.8332
       expect(described_class.passing?(score: score, threshold: 0.8332)).to be(true)
       expect(described_class.passing?(score: score, threshold: 0.8334)).to be(false)
       expect(described_class.passing?(score: { aggregate: 0.833 }, threshold: 0.8332)).to be(false)
+    end
+
+    it 'keeps a saved tie after changing the weights' do
+      score = described_class.score(completeness: 0.6, correctness: 1.0, quality: nil, security: nil)
+      stored = Legion::JSON.load(Legion::JSON.dump(score))
+      expect(stored[:aggregate]).to eq(0.8)
+      [0.3504, 0.3496].each do |weight|
+        weights = { completeness: weight, correctness: 0.7 - weight }
+        Legion::Settings.with_overlay(extensions: { validator: { quality_weights: weights } }) do
+          expect(described_class.passing?(score: stored)).to be(true)
+          expect(described_class.passing?(score: stored, threshold: 0.8)).to be(true)
+          expect(described_class.passing?(score: stored, threshold: 0.8001)).to be(false)
+        end
+      end
+    end
+
+    it 'keeps the configured decision when a custom comparison is less demanding' do
+      score = described_class.score(completeness: 121.fdiv(202), correctness: 1.0, quality: nil, security: nil, threshold: 0.7)
+      expect(described_class.passing?(score: score)).to be(false)
+      expect(described_class.passing?(score: score, threshold: 0.7)).to be(true)
+    end
+
+    it 'only compares the supplied aggregate when the threshold is explicit' do
+      score = { completeness: 1.0, correctness: 1.0, quality: nil, security: nil, aggregate: 0.7 }
+      expect(described_class).not_to receive(:settings)
+      expect(described_class.passing?(score: score, threshold: 0.8)).to be(false)
+      expect(described_class.passing?(score: score, threshold: 0.7)).to be(true)
     end
 
     it 'uses custom threshold when provided' do

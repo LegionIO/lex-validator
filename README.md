@@ -62,6 +62,14 @@ When evidence is missing, `validate` returns `status: 'task.skipped'` alongside 
 
 An exact tie meets the threshold. Validator normally reports three decimals. It preserves extra precision if rounding would change the decision. For example, 121 passing and 81 pending examples with clean lint, no optional checks and the default weights score about 0.799505. The review fails at 0.8.
 
+`passing?` compares the supplied aggregate and never recalculates a saved result with later weights. When calculating a new score for an additional cutoff, supply that cutoff to both calls. The gate retains any extra digits needed for either cutoff. This does not change the threshold used for project approval.
+
+```ruby
+gate = Legion::Extensions::Validator::Helpers::QualityGate
+score = gate.score(completeness: 2.fdiv(3), correctness: 1.0, quality: nil, security: nil, threshold: 0.8332)
+gate.passing?(score: score, threshold: 0.8332) # true
+```
+
 An interrupted report or an approval with outstanding issues cannot establish a pass. A confirmed failed check still supplies feedback when another check could not run.
 
 | Dimension | Evidence |

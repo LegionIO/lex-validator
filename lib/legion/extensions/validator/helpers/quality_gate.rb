@@ -41,38 +41,27 @@ module Legion
             }
           end
 
-          def score(completeness:, correctness:, quality:, security:, **)
+          def score(completeness:, correctness:, quality:, security:, threshold: nil, **)
             values = { completeness: completeness, correctness: correctness, quality: quality, security: security }
-            aggregate = weighted_score(values: values)
+            active = values.compact
+            policy = settings
+            weights = policy[:quality_weights].slice(*active.keys).transform_values(&:rationalize)
+            total = weights.values.sum
+            weighted = active.sum { |key, value| value.rationalize * weights.fetch(key) }
+            aggregate = weighted.fdiv(total) if total.positive?
 
-            # Preserve the compact score except where it would change the decision.
+            # Keep the decision at the configured cutoff and any requested comparison.
             display = aggregate&.round(3)
-            threshold = settings[:quality_gate_threshold]
-            display = aggregate if aggregate && (aggregate >= threshold) != (display >= threshold)
+            cutoffs = [policy[:quality_gate_threshold], threshold].compact
+            display = aggregate if aggregate && cutoffs.any? { |cutoff| (aggregate >= cutoff) != (display >= cutoff) }
             values.merge(aggregate: display)
           end
 
           def passing?(score:, threshold: nil, **)
-            aggregate = score[:aggregate]
-            return false unless aggregate.is_a?(Numeric)
-
-            # A caller may compare the same score against a different cutoff.
-            if threshold && (score in { completeness: Numeric | nil, correctness: Numeric | nil, quality: Numeric | nil, security: Numeric | nil })
-              original = weighted_score(values: score.slice(:completeness, :correctness, :quality, :security))
-              aggregate = original if original&.round(3) == aggregate
-            end
-            aggregate >= (threshold || settings[:quality_gate_threshold])
+            score[:aggregate].is_a?(Numeric) && score[:aggregate] >= (threshold || settings[:quality_gate_threshold])
           end
 
           private
-
-          def weighted_score(values:)
-            active = values.compact
-            weights = settings[:quality_weights].slice(*active.keys).transform_values(&:rationalize)
-            total = weights.values.sum
-            weighted = active.sum { |key, value| value.rationalize * weights.fetch(key) }
-            weighted.fdiv(total) if total.positive?
-          end
 
           def checked_scan(scan)
             case scan

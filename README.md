@@ -57,6 +57,8 @@ The work item carries the existing native Exec binding at `verification_binding`
 
 Validator checks the configured native checkout, full candidate/base commits and lineage, exact declared source bytes, native report digest and terminal check executions. It checks the candidate again after optional review and PR reads. A branch name, path, success flag or PR number cannot substitute for this evidence. Missing, changed, unsupported or mismatched evidence is unassessed; it is never manufactured from the selected checkout.
 
+The candidate path requires the native checkout observation to remain clean. A project that tracks mutable test outputs, such as an RSpec status file rewritten by the suite, can remain unassessed even when its declared source bytes match. Validator does not discard work or invent an ignore list for those changes. Ordinary trusted local verification and scalar quality measurement remain available; the project owner must establish a suitable candidate/check-output boundary before claiming candidate validation.
+
 The outer `success` indicates that the runner produced a decision. Only the nested review establishes approval. The runner preserves the existing trace and accepts a direct `work_item:`, relationship `results:` as a Hash or JSON string, or `args:` containing a work item.
 
 Approved work enters `shipping`. A measured rejection stays at `validated` and appends one round to `pipeline.feedback_history`. Both decisions finish the validation task so a configured relationship can inspect the review. A completed task alone cannot distinguish them. The verdict is a validation result; the next owner retains its existing actions and native controls. Validator never merges, publishes or grants release authority.
@@ -124,6 +126,6 @@ bundle exec rspec --format json --out tmp/rspec_results.json --format progress -
 bundle exec rubocop -A
 ```
 
-The ordinary full suite runs against published Exec 0.1.25 and GitHub 0.3.8 and verifies supported local callers plus explicit newer-contract absence. The separate native companion lane pins the real owner implementations and exercises actual fixture Git commits, source/report checks and PR JSON/HTTP handling. Verification child processes and HTTP are substituted; no customer project, live delivery or merge is exercised.
+The ordinary full suite runs against published Exec 0.1.25 and GitHub 0.3.8 and verifies supported local callers plus explicit newer-contract absence. The separate native companion lane pins the real owner implementations and exercises actual fixture Git commits, source/report checks and PR JSON/HTTP handling. Verification child processes and HTTP are substituted; no customer project, live delivery or merge is exercised. This qualifies the native protocol and controlled material/identity cases, not every real project, execution isolation, publication or deployment.
 
 MIT

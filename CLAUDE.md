@@ -13,7 +13,7 @@ Fourth and final stage of the Fleet Pipeline. Receives implemented work items, r
 ## Key Design Decisions
 
 - **Unanimity gate**: All k validators must approve. Any dissent = rejection. Fail closed on LLM errors.
-- **Own implementation**: `ReviewOrchestrator` is NOT inherited from lex-eval `AgenticReview`. Uses `Legion::LLM::Prompt.dispatch` with post-hoc JSON extraction to preserve pipeline tracing.
+- **Own implementation**: `ReviewOrchestrator` is NOT inherited from lex-eval `AgenticReview`. Uses native `Legion::LLM::Helper#llm_structured` with the review schema and validates its result before scoring.
 - **Quality gate scoring** (absorbed from lex-factory): Completeness 35%, Correctness 35%, Quality 20%, Security 10%. Pass threshold >= 0.8.
 - **Intent variation**: Each reviewer gets a different `intent.capability` to encourage Router model diversity (MAKER paper).
 

@@ -1,12 +1,6 @@
 inherit_gem:
   rubocop-legion: config/lex.yml
 
-Legion/Extension/RunnerReturnHash:
-  Enabled: false
-
-Legion/HelperMigration/LoggingGuard:
-  Enabled: false
-
 Naming/MethodParameterName:
   AllowedNames:
     - as
@@ -25,3 +19,7 @@ Naming/MethodParameterName:
     - os
     - pp
     - to
+
+# Public instance methods support native runner discovery and existing module callers.
+Style/ModuleFunction:
+  EnforcedStyle: extend_self

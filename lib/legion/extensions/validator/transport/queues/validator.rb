@@ -19,7 +19,7 @@ module Legion
             end
 
             def exchange
-              Exchanges::Validator
+              Legion::Extensions::Validator::Transport::Exchanges::Validator
             end
           end
         end

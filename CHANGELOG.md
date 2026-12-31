@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.2.7] - 2026-12-31
+
+- Scope existing pipeline PR observations to independently matched public GitHub repositories and the native default API, before any HTTP request.
+- Keep actual project measurements when source/provider matching is missing or unsupported; never derive endpoints or credentials from a work item or redirect Enterprise work to public GitHub.
+
 ## [0.2.6] - 2026-12-31
 
 - Require the producer's native candidate binding and immutable baseline before Fleet validation can approve or advance work.

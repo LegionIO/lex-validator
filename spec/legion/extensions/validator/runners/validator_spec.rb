@@ -121,11 +121,13 @@ RSpec.describe 'Native PR evidence at the existing validation boundary' do
     defined?(Legion::Extensions::Github::Client) && Legion::Extensions::Github::Client.method_defined?(:pull_request_evidence)
   end
   let(:unresolved) { false }
+  let(:pr_requests) { [] }
 
-  def install_http_fixture
-    client = Legion::Extensions::Github::Client.new(token: 'fixture-token')
+  def install_http_fixture(api_url: 'https://api.github.com')
+    client = Legion::Extensions::Github::Client.new(token: 'fixture-token', api_url: api_url)
     stubs = Faraday::Adapter::Test::Stubs.new do |stub|
       stub.post('/graphql') do |environment|
+        pr_requests << environment.url.host
         request = Legion::JSON.load(environment.body)
         raise 'fixture received a mutation' if request[:query].include?('mutation')
 
@@ -169,6 +171,56 @@ RSpec.describe 'Native PR evidence at the existing validation boundary' do
     else
       expect(review).to include(status: :unassessed, verdict: 'rejected')
     end
+  end
+
+  it 'preserves both standard public GitHub transport forms for the same verified repository' do
+    install_http_fixture if reader_available
+    pairs = [['https://github.com/example/ruby.git', 'git@github.com:example/ruby.git'],
+             ['git@github.com:example/ruby.git', 'https://github.com/example/ruby.git']]
+    pairs.each do |source, remote|
+      work_item[:repo_url] = source
+      work_item[:pipeline][:pr_number] = 7
+      _output, _error, status = Open3.capture3('git', '-C', project, 'remote', 'set-url', 'origin', remote)
+      expect(status.success?).to be(true)
+      result = Legion::Extensions::Validator::Runners::Validator.validate(work_item: work_item)
+      review = result.dig(:work_item, :pipeline, :review_result)
+      expect(review[:status]).to eq(native_contract && reader_available ? :passed : :unassessed)
+    end
+  end
+
+  it 'keeps missing, custom-host and unsupported source ports away from any PR provider' do
+    sources = [nil, 'https://github.example/example/ruby.git', 'https://github.com:8443/example/ruby.git',
+               'https://fixture-user@github.com/example/ruby.git']
+    install_http_fixture if reader_available
+    sources.each do |source|
+      work_item[:repo_url] = source
+      work_item[:pipeline][:pr_number] = 7
+      result = Legion::Extensions::Validator::Runners::Validator.validate(work_item: work_item)
+      review = result.dig(:work_item, :pipeline, :review_result)
+      expect(review).to include(success: false, status: :unassessed, verdict: 'rejected')
+      expect(review.dig(:project_measurement, :status)).to eq(:passed) if native_contract
+    end
+    expect(pr_requests).to be_empty
+  end
+
+  it 'requires an independently matched actual registered destination before public PR observation' do
+    work_item[:pipeline][:pr_number] = 7
+    _output, _error, status = Open3.capture3('git', '-C', project, 'remote', 'set-url', 'origin', 'https://github.example/example/ruby.git')
+    expect(status.success?).to be(true)
+    install_http_fixture if reader_available
+    result = Legion::Extensions::Validator::Runners::Validator.validate(work_item: work_item)
+    review = result.dig(:work_item, :pipeline, :review_result)
+    expect(review).to include(status: :unassessed, verdict: 'rejected')
+    expect(review.dig(:project_measurement, :status)).to eq(:passed) if native_contract
+    expect(pr_requests).to be_empty
+  end
+
+  it 'does not replace a separately configured native client endpoint with a payload-derived public fallback' do
+    work_item[:pipeline][:pr_number] = 7
+    install_http_fixture(api_url: 'https://github.example/api/v3') if reader_available
+    result = Legion::Extensions::Validator::Runners::Validator.validate(work_item: work_item)
+    expect(result.dig(:work_item, :pipeline, :review_result)).to include(status: :unassessed, verdict: 'rejected')
+    expect(pr_requests).to be_empty
   end
 
   context 'with unresolved native review feedback' do

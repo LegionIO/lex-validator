@@ -21,6 +21,7 @@ class NativeCandidateProject
     @path = path
     write_files(files: BASE_FILES)
     git('init', '--quiet')
+    git('remote', 'add', 'origin', 'https://github.com/example/ruby.git')
     git('config', 'user.name', 'Fixture User')
     git('config', 'user.email', 'user@example.com')
     git('add', '.')
@@ -42,6 +43,7 @@ class NativeCandidateProject
 
   def work_item
     {
+      repo_url: 'https://github.com/example/ruby.git',
       work_item_id: 'candidate-1', title: 'Bound the timeout', repo: { owner: 'example', name: 'ruby', language: 'ruby' },
       base_ref: base_ref, verification_binding: binding,
       config: { validation: { enabled: true, run_tests: true, run_lint: true } },

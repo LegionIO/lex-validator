@@ -128,11 +128,42 @@ module Legion
             number = work_item.dig(:pipeline, :pr_number)
             return { success: false, complete: false, reason: :invalid_pr_reference } unless number.is_a?(Integer) && number.positive?
 
+            scope_error = pr_source_error(work_item: work_item, client: client)
+            return { success: false, complete: false, reason: scope_error } if scope_error
+
             client.pull_request_evidence(owner: work_item.dig(:repo, :owner), repo: work_item.dig(:repo, :name), pull_number: number,
                                          expected_head_sha: work_item[:verification_binding][:implementation_ref])
           rescue ::Faraday::Error => e
             handle_exception(e, level: :warn, operation: :validator_pr_evidence)
             { success: false, complete: false, reason: :pr_verification_unavailable }
+          end
+
+          def pr_source_error(work_item:, client:)
+            source_url = work_item[:repo_url]
+            return :pr_source_missing unless source_url.is_a?(String) && !source_url.empty?
+
+            source = Legion::Extensions::Exec::Helpers::CheckoutIdentity.repository_identity(url: source_url, path_case_sensitive: false)
+            return :unsupported_pr_source unless public_github_source?(source: source)
+            return :unsupported_pr_source if source[:transport] == 'https' && source_url.include?('@')
+
+            repository = "#{work_item.dig(:repo, :owner)}/#{work_item.dig(:repo, :name)}".downcase(:fold)
+            return :pr_repository_mismatch unless source[:repository_path] == repository
+            return :pr_provider_unavailable unless %w[https://api.github.com https://api.github.com/].include?(client.opts[:api_url])
+
+            destinations = [source.merge(transport: 'https', port: 443, ssh_user: nil),
+                            source.merge(transport: 'ssh', port: 22, ssh_user: 'git')]
+            observed = Legion::Extensions::Exec::Helpers::CheckoutIdentity.push_remote(
+              workspace_path: Legion::Extensions::Validator::Helpers::TestRunner.project_path(repo: work_item[:repo]),
+              expected_head: work_item[:verification_binding][:implementation_ref], destinations: destinations, path_case_sensitive: false
+            )
+            observed[:reason] || :pr_repository_mismatch unless observed[:success] == true
+          end
+
+          def public_github_source?(source:)
+            return false unless source[:success] == true && source[:host] == 'github.com'
+
+            (source[:transport] == 'https' && source[:port] == 443) ||
+              (source[:transport] == 'ssh' && source[:port] == 22 && source[:ssh_user] == 'git')
           end
 
           def complete_pr_evidence?(evidence:, work_item:)

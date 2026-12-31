@@ -17,7 +17,7 @@ class NativeCandidateProject
 
   attr_reader :path, :base_ref, :binding
 
-  def initialize(path:)
+  def initialize(path:, **)
     @path = path
     write_files(files: BASE_FILES)
     git('init', '--quiet')
@@ -51,9 +51,7 @@ class NativeCandidateProject
     }
   end
 
-  private
-
-  def source_manifest(files:)
+  def source_manifest(files:, **)
     entries = files.map do |relative, bytes|
       { path: relative, role: 'source', mode: 0o644, byte_length: bytes.bytesize, sha256: Digest::SHA256.hexdigest(bytes), bytes: bytes }
     end
@@ -62,7 +60,7 @@ class NativeCandidateProject
     document
   end
 
-  def write_files(files:)
+  def write_files(files:, **)
     files.each do |relative, bytes|
       target = File.join(path, relative)
       FileUtils.mkdir_p(File.dirname(target))

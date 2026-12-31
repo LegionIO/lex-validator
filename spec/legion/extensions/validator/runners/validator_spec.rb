@@ -123,7 +123,7 @@ RSpec.describe 'Native PR evidence at the existing validation boundary' do
   let(:unresolved) { false }
   let(:pr_requests) { [] }
 
-  def install_http_fixture(api_url: 'https://api.github.com')
+  def install_http_fixture(api_url: 'https://api.github.com', **)
     client = Legion::Extensions::Github::Client.new(token: 'fixture-token', api_url: api_url)
     stubs = Faraday::Adapter::Test::Stubs.new do |stub|
       stub.post('/graphql') do |environment|

@@ -121,6 +121,8 @@ The existing `Actor::Validator` subscription selects `Runners::Validator.validat
 
 ## Development
 
+`Runners::Validator` exposes only `validate`. `Helpers::Validation` owns its orchestration; helper methods do not create additional runner operations. Diagnostics trace native measurement and evidence stages at debug, validation/review starts and completions at info, unavailable evidence at warn, and propagated programming faults at error. Model requests retain the framework agent-call log events; prompts and diffs are not added to diagnostics.
+
 ```sh
 bundle install
 mkdir -p tmp

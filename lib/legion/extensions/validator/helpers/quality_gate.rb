@@ -61,8 +61,6 @@ module Legion
             score[:aggregate].is_a?(Numeric) && score[:aggregate] >= (threshold || settings[:quality_gate_threshold])
           end
 
-          private
-
           def checked_scan(scan)
             case scan
             in { status: :unassessed, success: false }
@@ -96,7 +94,7 @@ module Legion
             end
           end
 
-          def consistent?(review:, approved:)
+          def consistent?(review:, approved:, **)
             return false unless review[:success] == approved && review[:status] == (approved ? :passed : :failed)
             return false if review.key?(:verdict) && review[:verdict] != (approved ? 'approved' : 'rejected')
 
@@ -112,7 +110,7 @@ module Legion
             end
           end
 
-          def outcome(checks:, verification:, scores:)
+          def outcome(checks:, verification:, scores:, **)
             return :failed if checks.values.any? { |check| check[:status] == :failed }
             return :unassessed unless verified?(verification)
             return :unassessed unless checks.values.all? { |check| check[:status] == :passed && check[:success] == true }
@@ -129,7 +127,7 @@ module Legion
             check[:error].nil? && !Legion::Extensions::Validator::Helpers::Checks.interrupted?(report: check)
           end
 
-          def feedback(checks:, verification:)
+          def feedback(checks:, verification:, **)
             issues = []
             unless verified?(verification)
               reason = verification[:error].is_a?(Symbol) ? verification[:error] : :unverified

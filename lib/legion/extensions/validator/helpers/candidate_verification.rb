@@ -29,6 +29,7 @@ module Legion
           end
 
           def call(**)
+            log.debug '[validator] action=candidate_measurement_start'
             return unavailable unless current?
 
             report = Legion::Extensions::Validator::Helpers::TestRunner.verify_project(worktree_path: path, binding: @binding)
@@ -38,6 +39,7 @@ module Legion
             end
             return unavailable unless current?
 
+            log.debug '[validator] action=candidate_measurement_complete status=observed'
             report
           end
 
@@ -63,8 +65,6 @@ module Legion
             @reason = :candidate_identity_unavailable
             false
           end
-
-          private
 
           def observe_checkout?
             observed = Legion::Extensions::Exec::Helpers::CheckoutIdentity.capture(
@@ -109,11 +109,11 @@ module Legion
               @manifest.source_set_digest == @binding[:source_set_digest]
           end
 
-          def commit_ref?(value:)
+          def commit_ref?(value:, **)
             value.is_a?(String) && value.match?(/\A[0-9a-f]{40}(?:[0-9a-f]{24})?\z/)
           end
 
-          def verified_report?(report:)
+          def verified_report?(report:, **)
             return false unless report.is_a?(Hash) && report[:schema_version] == 2 && report[:status] == :observed
             return false unless report.slice(*IDENTITY_KEYS) == @binding.slice(*IDENTITY_KEYS)
             return false unless report[:report].is_a?(Hash) && report.slice(*report[:report].keys) == report[:report]
@@ -124,7 +124,7 @@ module Legion
             complete_executions?(report: report)
           end
 
-          def complete_executions?(report:)
+          def complete_executions?(report:, **)
             executions = report[:executions]
             return false unless executions.is_a?(Array) && executions.size == CHECKS.size && executions.all?(Hash)
             return false unless executions.map { |row| row[:check] } == CHECKS && executions.map { |row| row[:start_id] }.uniq.size == CHECKS.size
@@ -132,7 +132,7 @@ module Legion
             executions.all? { |execution| terminal_check?(execution: execution, report: report[execution[:check].to_sym]) }
           end
 
-          def terminal_check?(execution:, report:)
+          def terminal_check?(execution:, report:, **)
             return false unless report.is_a?(Hash) && report[:parsed].is_a?(Hash)
             return false unless Legion::Extensions::Exec::Helpers::SourceManifest.checksum?(value: report[:report_sha256])
 
@@ -144,11 +144,12 @@ module Legion
               execution[:exit_code].is_a?(Integer) && execution[:exit_code] == report[:exit_code]
           end
 
-          def elapsed_known?(value:)
+          def elapsed_known?(value:, **)
             value.is_a?(Numeric) && value.real? && value.finite? && value >= 0
           end
 
           def unavailable
+            log.warn "[validator] action=candidate_unassessed reason=#{reason || :candidate_report_unverified}"
             { success: false, status: :unassessed, error: reason || :candidate_report_unverified }
           end
         end

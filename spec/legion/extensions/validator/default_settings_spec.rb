@@ -11,7 +11,7 @@ RSpec.describe Legion::Extensions::Validator do
     Legion::Settings.loader = previous
   end
 
-  def initialize_settings(legacy: {}, explicit: {})
+  def initialize_settings(legacy: {}, explicit: {}, **)
     loader.settings[:fleet] = legacy
     loader.settings[:extensions] = { validator: explicit }
     loader.load_module_settings(extensions: { validator: described_class.default_settings })

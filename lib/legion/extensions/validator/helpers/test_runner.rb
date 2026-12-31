@@ -25,6 +25,7 @@ module Legion
           end
 
           def verify_project(worktree_path:, binding: nil, **)
+            log.debug "[validator] action=project_verification_start bound=#{!binding.nil?}"
             return { success: false, error: :unapproved_project } unless approved?(worktree_path)
 
             # Optional lex-exec 0.1.11+ supplies a bounded, local-only frozen-bundle check.
@@ -42,6 +43,7 @@ module Legion
                      else
                        Legion::Extensions::Exec::Runners::Bundler.verify_project(path: worktree_path, binding: binding)
                      end
+            log.debug "[validator] action=project_verification_complete report_received=#{result.is_a?(Hash)}"
             result.is_a?(Hash) ? result : { success: false, error: :invalid_report }
           end
 
@@ -77,6 +79,7 @@ module Legion
               result[:flagged].map { |finding| { path: file, line: finding[:line], pattern: finding[:pattern] } }
             end
             clean = findings.empty?
+            log.debug "[validator] action=security_scan_complete files=#{file_paths.uniq.size} findings=#{findings.size}"
             { success: clean, status: clean ? :passed : :failed, findings: findings, clean: clean, files_scanned: file_paths.uniq.size }
           rescue IOError, SystemCallError => e
             handle_exception(e, level: :warn, operation: :validator_scan)
@@ -97,10 +100,9 @@ module Legion
             result = Legion::Extensions::Exec::Runners::Git.diff(path: worktree_path, files: file_paths, ref: ref)
             return unless result.is_a?(Hash) && result[:success] == true && result[:truncated] == false && result[:stdout].is_a?(String)
 
+            log.debug "[validator] action=review_diff_complete bound=#{!base_ref.nil?} bytes=#{result[:stdout].bytesize}"
             result[:stdout] unless result[:stdout].strip.empty?
           end
-
-          private
 
           def approved?(path)
             path.is_a?(String) && !path.include?("\0") && File.absolute_path?(path) && settings[:projects].value?(path) &&
@@ -110,7 +112,7 @@ module Legion
             false
           end
 
-          def valid_files?(worktree_path:, file_paths:)
+          def valid_files?(worktree_path:, file_paths:, **)
             return false unless approved?(worktree_path) && file_paths.is_a?(Array) && file_paths.size.between?(1, settings[:max_files])
 
             file_paths.all? do |file|

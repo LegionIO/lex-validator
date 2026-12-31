@@ -63,9 +63,7 @@ module Legion
             passed.fdiv(counts[:examples])
           end
 
-          private
-
-          def checked(report:, parsed:, clean:)
+          def checked(report:, parsed:, clean:, **)
             incomplete = interrupted?(report: report) || ![nil, :unverified_checks].include?(report[:error])
             return unavailable(report: report, parsed: parsed) if incomplete
             return unavailable(report: report, parsed: parsed) unless report[:exit_code].is_a?(Integer) && [true, false].include?(report[:success])
@@ -76,7 +74,7 @@ module Legion
             { success: ok, status: ok ? :passed : :failed, exit_code: report[:exit_code], parsed: parsed }
           end
 
-          def unavailable(report:, parsed: nil, error: :invalid_report)
+          def unavailable(report:, parsed: nil, error: :invalid_report, **)
             data = report.is_a?(Hash) ? report : {}
             error = :not_run if report.nil?
             error = data[:error] if data[:error].is_a?(Symbol) && error == :invalid_report

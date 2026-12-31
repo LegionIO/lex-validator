@@ -64,6 +64,7 @@ module Legion
             exclude = build_upstream_exclusion(work_item: work_item)
             timeout = settings[:validator_timeout_seconds]
 
+            log.info "[validator] action=review_start reviewers=#{k} timeout_seconds=#{timeout}"
             futures = (0...k).map do |i|
               Concurrent::Future.execute do
                 run_single_review(work_item: work_item, diff: diff, index: i, exclude: exclude)
@@ -75,6 +76,7 @@ module Legion
             status = approved ? :passed : :failed
             status = :unassessed if reviews.any? { |r| r[:error] }
             merged_feedback = extract_merged_feedback(reviews: reviews)
+            log.info "[validator] action=review_complete status=#{status} reviewers=#{reviews.size} issues=#{merged_feedback.size}"
 
             { success: approved, status: status, verdict: approved ? 'approved' : 'rejected', reviews: reviews, merged_feedback: merged_feedback }
           end
@@ -97,18 +99,18 @@ module Legion
             { capability: CAPABILITY_LEVELS[shifted] }
           end
 
-          private
-
           def unassessed(reason)
+            log.warn "[validator] action=review_unassessed reason=#{reason}"
             { success: false, status: :unassessed, error: reason, verdict: 'rejected', reviews: [], merged_feedback: [] }
           end
 
           def invalid_review
+            log.warn '[validator] action=review_invalid'
             { verdict: 'reject', confidence: 0.0, error: :invalid_review,
               issues: ['Failed to parse review response'], summary: 'Review response was invalid' }
           end
 
-          def collect_reviews(futures:, timeout:)
+          def collect_reviews(futures:, timeout:, **)
             deadline = ::Process.clock_gettime(::Process::CLOCK_MONOTONIC) + timeout
             futures.each_with_index.map do |future, i|
               result = future.value([deadline - ::Process.clock_gettime(::Process::CLOCK_MONOTONIC), 0].max)
@@ -117,6 +119,7 @@ module Legion
               if future.rejected?
                 case future.reason
                 when NameError, TypeError, ArgumentError, FrozenError, NotImplementedError
+                  handle_exception(future.reason, level: :error, handled: false, operation: :validator_review, reviewer: i)
                   raise future.reason
                 end
 
@@ -130,24 +133,26 @@ module Legion
             end
           end
 
-          def timeout_review(index:, timeout:)
+          def timeout_review(index:, timeout:, **)
+            log.warn "[validator] action=review_timeout reviewer=#{index} timeout_seconds=#{timeout}"
             { verdict: 'reject', confidence: 0.0, error: :timeout,
               issues: ["Reviewer #{index} timed out after #{timeout}s"],
               summary: 'Validator timeout — fail closed' }
           end
 
-          def extract_merged_feedback(reviews:)
+          def extract_merged_feedback(reviews:, **)
             reviews
               .flat_map { |r| Array(r[:issues]) }
               .reject(&:empty?)
               .uniq
           end
 
-          def run_single_review(work_item:, diff:, index:, exclude: {})
+          def run_single_review(work_item:, diff:, index:, exclude: {}, **)
             difficulty = work_item.dig(:config, :estimated_difficulty) || 0.5
             intent = intent_for_reviewer(index: index, base_difficulty: difficulty)
             prompt = build_review_prompt(work_item: work_item, diff: diff)
 
+            log.unknown "[validator] action=agent_call_start operation=adversarial_review reviewer=#{index}"
             response = llm_structured(
               messages: [{ role: 'user', content: prompt }],
               schema:   REVIEW_SCHEMA,
@@ -167,6 +172,7 @@ module Legion
               }
             )
 
+            log.unknown "[validator] action=agent_call_complete operation=adversarial_review reviewer=#{index} valid=#{response[:valid] == true}"
             return invalid_review unless response[:valid] == true && response[:error].nil? &&
                                          !Legion::Extensions::Validator::Helpers::Checks.interrupted?(report: response)
 
@@ -176,7 +182,7 @@ module Legion
             parsed.slice(:verdict, :confidence, :issues, :summary)
           end
 
-          def build_review_prompt(work_item:, diff:)
+          def build_review_prompt(work_item:, diff:, **)
             format(
               REVIEW_PROMPT_TEMPLATE,
               title:    work_item[:title],
@@ -186,7 +192,7 @@ module Legion
             )
           end
 
-          def build_upstream_exclusion(work_item:)
+          def build_upstream_exclusion(work_item:, **)
             exclude = {}
             Array(work_item.dig(:pipeline, :trace)).each do |t|
               next unless t[:model]

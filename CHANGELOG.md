@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.8] - 2026-12-31
+
+- Keep only the existing validate operation in the routed runner; move its orchestration to the owning non-runner helper.
+- Remove private visibility, preserve positional callers and accept additional keywords consistently.
+- Add scoped validation, native evidence and agent-call diagnostics without logging project contents or credentials. Restore both disabled lint checks.
+
 ## [0.2.7] - 2026-12-31
 
 - Scope existing pipeline PR observations to independently matched public GitHub repositories and the native default API, before any HTTP request.

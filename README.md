@@ -79,6 +79,8 @@ An interrupted report or an approval with outstanding issues cannot establish a 
 | Quality | All requested reviewers approved a real, complete diff. |
 | Security | The requested Eval scan inspected files with no findings. |
 
+Optional reviews use the native `Legion::LLM::Helper#llm_structured` operation (Legion LLM 0.16.9 or later). The shared LLM owner retains routing, schema handling and retries. A valid structured result still requires every reviewer to return a consistent approval.
+
 Set `security_scan: true` to use the optional `lex-eval` security evaluator on `pipeline.changes`. Set `adversarial_review: true` to use the configured Legion LLM with the local Git diff against HEAD for those files. Review sends that diff to the configured model. The default limits are 100 Ruby, Rake or gemspec files, 1 MiB per file, five reviewers and 120 seconds per review round. Set the reviewer count in `config.implementation.validators`. Blank or truncated diffs and unavailable reviewers block approval.
 
 Skipping validation, tests or lint leaves the item unassessed. A work item with `pipeline.pr_number` also stays unassessed because local verification cannot establish the current remote head or resolution of external review threads. A passing local result only describes the actual checkout at verification time.

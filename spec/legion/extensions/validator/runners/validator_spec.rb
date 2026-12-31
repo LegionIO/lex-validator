@@ -148,7 +148,7 @@ RSpec.describe Legion::Extensions::Validator::Runners::Validator do
     it 'requests reviewers using the actual local diff' do
       expect(review).to include(success: true, verdict: 'approved')
       expect(review.dig(:score, :quality)).to eq(1.0)
-      expect(prompt).to have_received(:dispatch).with(include('+ revised version'), any_args).twice
+      expect(prompt).to have_received(:structured).with(hash_including(messages: [hash_including(content: include('+ revised version'))])).twice
     end
 
     it 'does not review truncated diffs or accept caller-provided diffs' do
@@ -156,11 +156,11 @@ RSpec.describe Legion::Extensions::Validator::Runners::Validator do
       work_item[:pipeline][:diff] = 'proposed'
       expect(review).to include(status: :unassessed, verdict: 'rejected')
       expect(review.dig(:score, :quality)).to be_nil
-      expect(prompt).not_to have_received(:dispatch)
+      expect(prompt).not_to have_received(:structured)
     end
 
     it 'cannot override a dissent with a passing score' do
-      allow(prompt).to receive(:dispatch).and_return(response_for(approval.merge(verdict: 'reject', issues: ['Missing coverage'])))
+      allow(prompt).to receive(:structured).and_return(response_for(approval.merge(verdict: 'reject', issues: ['Missing coverage'])))
       expect(review).to include(success: false, verdict: 'rejected', status: :failed)
       expect(review[:merged_feedback]).to include('Missing coverage')
     end

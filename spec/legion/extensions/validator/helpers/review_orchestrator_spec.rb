@@ -20,15 +20,30 @@ RSpec.describe Legion::Extensions::Validator::Helpers::ReviewOrchestrator do
       expect(result[:reviews].size).to eq(3)
     end
 
-    it 'also accepts a legacy Hash when the reviewer supplied the full response schema' do
-      allow(prompt).to receive(:dispatch).and_return({ content: Legion::JSON.dump(approval) })
-      result = described_class.review(work_item: work_item, diff: '+ new code', k: 1)
-      expect(result).to include(success: true, status: :passed, verdict: 'approved')
+    it 'uses the native structured operation with the review schema and routing constraints' do
+      described_class.review(work_item: work_item, diff: '+ new code', k: 1)
+      expect(prompt).to have_received(:structured).with(
+        hash_including(messages: [hash_including(role: 'user', content: include('+ new code'))],
+                       schema: described_class::REVIEW_SCHEMA, intent: { capability: :moderate }, exclude: {})
+      )
+    end
+
+    it 'withholds approval for invalid or interrupted structured results' do
+      [{ valid: false, data: approval }, { valid: true, data: approval, truncated: true },
+       { valid: true, data: approval.merge(issues: ['Known issue']) }].each do |response|
+        allow(prompt).to receive(:structured).and_return(response)
+        expect(described_class.review(work_item: work_item, diff: '+ code', k: 1)).to include(success: false, status: :unassessed)
+      end
+    end
+
+    it 'propagates programming faults from a reviewer' do
+      allow(prompt).to receive(:structured).and_raise(NoMethodError, 'missing method')
+      expect { described_class.review(work_item: work_item, diff: '+ code', k: 1) }.to raise_error(NoMethodError)
     end
 
     it 'preserves dissent and deduplicates feedback' do
       rejection = response_for(approval.merge(verdict: 'reject', issues: ['Needs coverage']))
-      allow(prompt).to receive(:dispatch).and_return(response_for(approval), rejection, rejection)
+      allow(prompt).to receive(:structured).and_return(response_for(approval), rejection, rejection)
       result = described_class.review(work_item: work_item, diff: '+ code', k: 3)
       expect(result).to include(success: false, status: :failed, verdict: 'rejected', merged_feedback: ['Needs coverage'])
     end
@@ -38,17 +53,17 @@ RSpec.describe Legion::Extensions::Validator::Helpers::ReviewOrchestrator do
         result = described_class.review(work_item: work_item, diff: '+ code', k: count)
         expect(result).to include(success: false, status: :unassessed, verdict: 'rejected', reviews: [])
       end
-      expect(prompt).not_to have_received(:dispatch)
+      expect(prompt).not_to have_received(:structured)
     end
 
     it 'requires a nonempty diff' do
       result = described_class.review(work_item: work_item, diff: '  ', k: 3)
       expect(result).to include(status: :unassessed, verdict: 'rejected', error: :missing_diff)
-      expect(prompt).not_to have_received(:dispatch)
+      expect(prompt).not_to have_received(:structured)
     end
 
     it 'fails closed on a reviewer error without exposing exception text' do
-      allow(prompt).to receive(:dispatch).and_raise(RuntimeError, 'private details')
+      allow(prompt).to receive(:structured).and_raise(RuntimeError, 'private details')
       allow(described_class).to receive(:handle_exception)
       result = described_class.review(work_item: work_item, diff: '+ code', k: 1)
       expect(result).to include(success: false, status: :unassessed, verdict: 'rejected')

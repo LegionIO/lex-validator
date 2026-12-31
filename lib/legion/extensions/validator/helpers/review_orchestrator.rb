@@ -4,13 +4,15 @@ require 'concurrent'
 require 'legion/extensions/validator/helpers/checks'
 require 'legion/extensions/validator/settings'
 require 'legion/json/helper'
-require 'legion/llm/inference/prompt'
+require 'legion/llm'
+require 'legion/llm/helper'
 
 module Legion
   module Extensions
     module Validator
       module Helpers
         module ReviewOrchestrator
+          extend Legion::LLM::Helper
           extend Legion::JSON::Helper
           extend Legion::Logging::Helper
           extend Legion::Settings::Helper
@@ -113,6 +115,8 @@ module Legion
               next result unless result.nil?
 
               if future.rejected?
+                raise future.reason if future.reason.is_a?(NoMethodError) || future.reason.is_a?(ArgumentError) || future.reason.is_a?(NotImplementedError)
+
                 handle_exception(future.reason, level: :warn, operation: :validator_review, reviewer: i)
                 { verdict: 'reject', confidence: 0.0, error: :review_unavailable,
                   issues: ["Reviewer #{i} unavailable"],
@@ -141,27 +145,32 @@ module Legion
             intent = intent_for_reviewer(index: index, base_difficulty: difficulty)
             prompt = build_review_prompt(work_item: work_item, diff: diff)
 
-            response = Legion::LLM::Inference::Prompt.dispatch(
-              prompt,
-              schema:  REVIEW_SCHEMA,
-              tools:   [],
-              exclude: exclude,
-              intent:  intent,
-              caller:  { extension: 'lex-validator', operation: "adversarial_review_#{index}" },
-              agent:   {
+            response = llm_structured(
+              messages: [{ role: 'user', content: prompt }],
+              schema:   REVIEW_SCHEMA,
+              tools:    [],
+              exclude:  exclude,
+              intent:   intent,
+              caller:   { extension: 'lex-validator', operation: "adversarial_review_#{index}" },
+              agent:    {
                 id:   "fleet:validator:reviewer_#{index}",
                 name: "Fleet Validator Reviewer #{index}",
                 type: :autonomous,
                 goal: "Review: #{work_item[:title]}"
               },
-              tracing: {
+              tracing:  {
                 trace_id:       work_item[:work_item_id],
                 correlation_id: work_item[:source_ref]
               }
             )
 
-            content = response.is_a?(Hash) ? response[:content] : response.message[:content]
-            parse_review_response(content: content)
+            return invalid_review unless response[:valid] == true && response[:error].nil? &&
+                                         !Legion::Extensions::Validator::Helpers::Checks.interrupted?(report: response)
+
+            parsed = response[:data]
+            return invalid_review unless Legion::Extensions::Validator::Helpers::Checks.valid_review?(parsed: parsed)
+
+            parsed.slice(:verdict, :confidence, :issues, :summary)
           end
 
           def build_review_prompt(work_item:, diff:)

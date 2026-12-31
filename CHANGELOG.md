@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.2.4] - 2026-12-31
+
+- Use the native Legion LLM structured helper for optional reviews and validate its canonical result without inspecting provider response shapes.
+- Preserve unavailable review evidence while propagating programming errors and resolving the transport exchange by its full namespace.
+
 ## [0.2.3] - 2026-12-24
 
 - Compare saved aggregates directly against explicit thresholds. Changing the weights no longer alters an earlier decision.

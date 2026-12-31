@@ -4,7 +4,6 @@ ENV['LEGION_DNS_BOOTSTRAP'] = 'false'
 
 require 'bundler/setup'
 require 'legion/extensions/validator'
-require 'legion/llm/inference/response'
 
 RSpec.configure do |config|
   config.example_status_persistence_file_path = '.rspec_status'
@@ -40,15 +39,14 @@ RSpec.shared_context 'a configured project' do
 end
 
 RSpec.shared_context 'a reviewer' do
-  let(:prompt) { Legion::LLM::Inference::Prompt }
+  let(:prompt) { Legion::LLM }
   let(:approval) { { verdict: 'approve', confidence: 0.9, issues: [], summary: 'Looks good.' } }
 
   def response_for(review)
-    Legion::LLM::Inference::Response.build(request_id: 'request', conversation_id: 'conversation',
-                                           message: { content: Legion::JSON.dump(review) })
+    { valid: true, data: review }
   end
 
   before do
-    allow(prompt).to receive(:dispatch).and_return(response_for(approval))
+    allow(prompt).to receive(:structured).and_return(response_for(approval))
   end
 end

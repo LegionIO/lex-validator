@@ -20,10 +20,11 @@ module Legion
 
             projects = settings[:projects]
             key = segments.join('/')
-            projects[key.to_sym] || projects[key]
+            path = projects[key.to_sym] || projects[key]
+            path if approved?(path)
           end
 
-          def verify_project(worktree_path:, **)
+          def verify_project(worktree_path:, binding: nil, **)
             return { success: false, error: :unapproved_project } unless approved?(worktree_path)
 
             # Optional lex-exec 0.1.11+ supplies a bounded, local-only frozen-bundle check.
@@ -31,7 +32,16 @@ module Legion
               return { success: false, error: :exec_unavailable }
             end
 
-            result = Legion::Extensions::Exec::Runners::Bundler.verify_project(path: worktree_path)
+            return { success: false, error: :invalid_binding } unless binding.nil? || binding.is_a?(Hash)
+            if !binding.nil? && (!Gem.loaded_specs['lex-exec'] || Gem.loaded_specs['lex-exec'].version < Gem::Version.new('0.1.25'))
+              return { success: false, error: :bound_verification_unsupported }
+            end
+
+            result = if binding.nil?
+                       Legion::Extensions::Exec::Runners::Bundler.verify_project(path: worktree_path)
+                     else
+                       Legion::Extensions::Exec::Runners::Bundler.verify_project(path: worktree_path, binding: binding)
+                     end
             result.is_a?(Hash) ? result : { success: false, error: :invalid_report }
           end
 
@@ -73,11 +83,18 @@ module Legion
             unavailable.merge(error: :unreadable_file)
           end
 
-          def review_diff(worktree_path:, file_paths:, **)
+          def review_diff(worktree_path:, file_paths:, base_ref: nil, implementation_ref: nil, **)
             return unless valid_files?(worktree_path: worktree_path, file_paths: file_paths)
             return unless defined?(Legion::Extensions::Exec::Runners::Git)
 
-            result = Legion::Extensions::Exec::Runners::Git.diff(path: worktree_path, files: file_paths, ref: 'HEAD')
+            ref = 'HEAD'
+            unless base_ref.nil? && implementation_ref.nil?
+              refs = [base_ref, implementation_ref]
+              return unless refs.all? { |value| value.is_a?(String) && value.match?(/\A[0-9a-f]{40}(?:[0-9a-f]{24})?\z/) }
+
+              ref = "#{base_ref}..#{implementation_ref}"
+            end
+            result = Legion::Extensions::Exec::Runners::Git.diff(path: worktree_path, files: file_paths, ref: ref)
             return unless result.is_a?(Hash) && result[:success] == true && result[:truncated] == false && result[:stdout].is_a?(String)
 
             result[:stdout] unless result[:stdout].strip.empty?

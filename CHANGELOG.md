@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.6] - 2026-12-31
+
+- Require the producer's native candidate binding and immutable baseline before Fleet validation can approve or advance work.
+- Reuse native source/check verification and checkout identity, retaining ordinary local verification and scalar quality-gate callers.
+- Review the actual immutable baseline-to-candidate diff. Measure supported PR candidates before checking fresh exact-head review evidence; retain measured facts without inferring merge authorization or undeclared CI policy.
+
 ## [0.2.5] - 2026-12-31
 
 - Restore the ordinary Fleet subscription and framework-controlled HTTP/MCP exposure without overriding operator settings.

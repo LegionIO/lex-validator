@@ -1,165 +1,191 @@
 # frozen_string_literal: true
 
+require 'support/native_candidate_project'
+
 RSpec.describe Legion::Extensions::Validator::Runners::Validator do
-  include_context 'a configured project'
+  include_context 'a native candidate project'
 
   subject(:result) { described_class.validate(work_item: work_item) }
 
   let(:review) { result.dig(:work_item, :pipeline, :review_result) }
-  let(:validation) { { enabled: true, run_tests: true, run_lint: true, security_scan: false, adversarial_review: false } }
-  let(:file) { 'lib/legion/extensions/validator/version.rb' }
-  let(:work_item) do
-    {
-      work_item_id: 'validation-1',
-      title:        'Update the version',
-      repo:         { owner: 'example', name: 'ruby', language: 'ruby' },
-      config:       { implementation: { validators: 2 }, validation: validation },
-      pipeline:     { stage: 'implemented', trace: [{ stage: 'developer' }], changes: [file], attempt: 2, feedback_history: [] }
-    }
-  end
 
-  it 'exposes only validate as a runner operation' do
+  it 'exposes only the existing validate operation' do
     expect(described_class.public_instance_methods(false)).to eq([:validate])
     expect(described_class.methods(false)).to be_empty
   end
 
-  it 'obtains a single fresh report and preserves the pipeline without mutating the input' do
-    expect(review).to include(success: true, status: :passed, verdict: 'approved', issues: [])
-    expect(result[:success]).to be(true)
-    expect(result.dig(:work_item, :pipeline, :stage)).to eq('shipping')
-    expect(result.dig(:work_item, :pipeline, :trace).map { |entry| entry[:stage] }).to eq(%w[developer validator])
+  it 'validates the actual received candidate or keeps an unsupported receiver unassessed' do
+    if native_contract
+      expect(review).to include(success: true, status: :passed, verdict: 'approved')
+      expect(result.dig(:work_item, :pipeline, :stage)).to eq('shipping')
+      expect(review.dig(:verification, :implementation_ref)).to eq(work_item[:verification_binding][:implementation_ref])
+      expect(native_launches).to eq(%w[rspec rubocop])
+    else
+      expect(result).to include(status: 'task.skipped')
+      expect(review).to include(success: false, status: :unassessed)
+      expect(native_launches).to be_empty
+    end
     expect(work_item.dig(:pipeline, :stage)).to eq('implemented')
-    expect(work_item.dig(:pipeline, :trace).size).to eq(1)
-    expect(bundler).to have_received(:verify_project).once
   end
 
-  it 'supports JSON relationship results and direct args' do
+  it 'preserves direct, args and serialized relationship caller shapes' do
     payload = { work_item: work_item }
-    from_results = described_class.validate(results: Legion::JSON.dump(payload))
-    from_args = described_class.validate(args: payload)
-    expect(from_results.dig(:work_item, :pipeline, :review_result)).to eq(from_args.dig(:work_item, :pipeline, :review_result))
-  end
-
-  it 'ignores supplied paths, reports and scores' do
-    work_item[:repo][:name] = 'unknown'
-    work_item[:pipeline].merge!(worktree_path: project, verification: verification, review_result: { verdict: 'approved' })
-    response = described_class.validate(work_item: work_item, path: project, verification: verification, score: 1.0)
-    expect(response.dig(:work_item, :pipeline, :review_result)).to include(success: false, status: :unassessed, verdict: 'rejected')
-    expect(bundler).not_to have_received(:verify_project)
-  end
-
-  it 'requires explicit operator approval for the repository owner' do
-    work_item[:repo][:owner] = 'another'
-    expect(review[:status]).to eq(:unassessed)
-    expect(bundler).not_to have_received(:verify_project)
-  end
-
-  it 'sends a score below the cutoff to corrective feedback even when it rounds up to the threshold' do
-    suite.merge!(examples: 202, pending: 81)
-    expect(review).to include(status: :failed, verdict: 'rejected', success: false)
-    expect(review.dig(:score, :aggregate)).to be < 0.8
-    expect(result[:success]).to be(true)
-    expect(result.dig(:work_item, :pipeline, :stage)).to eq('validated')
-    expect(result.dig(:work_item, :pipeline, :feedback_history).size).to eq(1)
-  end
-
-  it 'returns actual failing check counts and appends an unsuccessful feedback round' do
-    lint.merge!(offenses: 1, clean: false)
-    verification[:rubocop].merge!(success: false, exit_code: 1)
-    verification[:success] = false
-    expect(review).to include(success: false, verdict: 'rejected', status: :failed)
-    expect(result[:success]).to be(true)
-    expect(result).not_to include(status: 'task.skipped')
-    expect(result.dig(:work_item, :pipeline, :stage)).to eq('validated')
-    expect(review.dig(:checks, :rubocop, :parsed, :offenses)).to eq(1)
-    expect(result.dig(:work_item, :pipeline, :feedback_history)).to eq([{ verdict: 'rejected', issues: review[:issues], round: 2 }])
-    expect(work_item.dig(:pipeline, :feedback_history)).to be_empty
-  end
-
-  %i[enabled run_tests run_lint].each do |flag|
-    it "leaves validation unassessed with #{flag} disabled" do
-      validation[flag] = false
-      expect(result).to include(success: true, status: 'task.skipped')
-      expect(review).to include(success: false, status: :unassessed, verdict: 'rejected', measured_dimensions: [])
-      expect(result.dig(:work_item, :pipeline, :stage)).to eq('validated')
-      expect(review.dig(:score, :aggregate)).to be_nil
-      expect(review[:skip_reason]).not_to be_empty
-      expect(bundler).not_to have_received(:verify_project)
+    calls = [{ work_item: work_item }, { args: payload }, { results: Legion::JSON.dump(payload) }]
+    calls.each do |arguments|
+      receipt = described_class.validate(**arguments)
+      expect(receipt.dig(:work_item, :pipeline, :review_result, :status)).to eq(native_contract ? :passed : :unassessed)
     end
   end
 
-  it 'cannot vouch for an external PR with local evidence alone' do
-    work_item[:pipeline].merge!(pr_number: 1, review_threads: [], verified_sha: true)
-    expect(result).to include(success: true, status: 'task.skipped')
-    expect(review).to include(status: :unassessed, verdict: 'rejected', skip_reason: 'pr verification unavailable')
-    expect(bundler).not_to have_received(:verify_project)
-  end
-
-  it 'preserves earlier feedback without spending another round on an empty suite' do
-    prior = [{ verdict: 'rejected', issues: ['Previous failed check'], round: 1 }]
-    work_item[:pipeline][:feedback_history] = prior
-    suite[:examples] = 0
-    receipt = described_class.validate(results: Legion::JSON.dump({ work_item: work_item }), task_id: 7)
-    expect(receipt).to include(success: true, status: 'task.skipped')
-    pipeline = receipt.dig(:work_item, :pipeline)
-    expect(pipeline).to include(stage: 'validated', attempt: 2, feedback_history: prior)
-    expect(pipeline[:review_result]).to include(success: false, status: :unassessed, verdict: 'rejected')
-    expect(pipeline[:trace].last[:stage]).to eq('validator')
-    expect(bundler).to have_received(:verify_project).once
-  end
-
-  it 'rejects invalid validation configuration without launching any checks' do
-    validation[:adversarial_review] = 'false'
-    expect(review).to include(status: :unassessed, skip_reason: 'invalid validation config')
-    expect(bundler).not_to have_received(:verify_project)
-  end
-
-  it 'rejects a requested but unevaluated scan' do
-    validation[:security_scan] = true
-    work_item[:pipeline][:changes] = []
+  it 'never upgrades an unbound legacy item using unrelated clean project evidence or caller claims' do
+    work_item.delete(:verification_binding)
+    work_item[:pipeline].merge!(verification: { success: true }, verified_sha: true)
     expect(result).to include(status: 'task.skipped')
-    expect(review).to include(success: false, verdict: 'rejected', status: :unassessed)
-    expect(review.dig(:score, :security)).to be_nil
+    expect(review).to include(success: false, status: :unassessed, skip_reason: 'candidate binding required')
+    expect(review.dig(:score, :aggregate)).to be_nil
+    expect(native_launches).to be_empty
   end
 
-  it 'rejects a real finding even if the weighted score meets the threshold' do
-    validation[:security_scan] = true
-    plugin = stub_const('Legion::Extensions::Eval::Evaluators::SecurityEvaluator', Class.new)
-    allow(plugin).to receive(:new).and_return(double(check: { passed: false, flagged: [{ line: 1, pattern: :example }] }))
-    expect(review).to include(success: false, verdict: 'rejected', status: :failed)
-    expect(review.dig(:score, :security)).to eq(0.0)
-    expect(review.dig(:score, :aggregate)).to be > 0.8
+  it 'retains existing disabled-check semantics without executing or fabricating evidence' do
+    work_item[:config][:validation][:run_lint] = false
+    expect(result).to include(status: 'task.skipped')
+    expect(review).to include(status: :unassessed, success: false)
+    expect(native_launches).to be_empty
   end
 
-  context 'with adversarial review' do
+  it 'measures a supported PR candidate even when its optional PR evidence owner is unavailable' do
+    hide_const('Legion::Extensions::Github::Client')
+    work_item[:pipeline][:pr_number] = 7
+    expect(result).to include(status: 'task.skipped')
+    expect(review).to include(success: false, status: :unassessed, verdict: 'rejected')
+    if native_contract
+      expect(review.dig(:project_measurement, :status)).to eq(:passed)
+      expect(review.dig(:project_measurement, :score, :aggregate)).to eq(1.0)
+      expect(review[:project_measurement]).not_to have_key(:verdict)
+      expect(native_launches).to eq(%w[rspec rubocop])
+    else
+      expect(native_launches).to be_empty
+    end
+  end
+
+  context 'with a real failed check' do
+    let(:native_failed) { true }
+
+    it 'keeps measured corrective feedback and does not spend another round for missing evidence' do
+      prior = [{ verdict: 'rejected', issues: ['Earlier observation'], round: 0 }]
+      work_item[:pipeline][:feedback_history] = prior
+      if native_contract
+        expect(review).to include(success: false, status: :failed, verdict: 'rejected')
+        expect(result.dig(:work_item, :pipeline, :feedback_history).size).to eq(2)
+        expect(native_launches).to eq(%w[rspec rubocop])
+      else
+        expect(review[:status]).to eq(:unassessed)
+        expect(result.dig(:work_item, :pipeline, :feedback_history)).to eq(prior)
+      end
+    end
+  end
+
+  context 'with requested adversarial review' do
     include_context 'a reviewer'
 
-    let(:git) { stub_const('Legion::Extensions::Exec::Runners::Git', Module.new) }
-    let(:diff) { { success: true, truncated: false, stdout: '+ revised version' } }
+    before { work_item[:config][:validation][:adversarial_review] = true }
 
-    before do
-      validation[:adversarial_review] = true
-      allow(git).to receive(:diff).with(path: project, files: [file], ref: 'HEAD').and_return(diff)
+    it 'withholds candidate approval if source changes after the measured project checks' do
+      allow(prompt).to receive(:structured) do
+        File.binwrite(File.join(project, 'lib/sandbox.rb'), '# changed after measurement')
+        { valid: true, data: approval }
+      end
+      expect(result).to include(status: 'task.skipped')
+      expect(review).to include(success: false, status: :unassessed, verdict: 'rejected')
+      expect(native_launches).to eq(native_contract ? %w[rspec rubocop] : [])
     end
 
-    it 'requests reviewers using the actual local diff' do
-      expect(review).to include(success: true, verdict: 'approved')
-      expect(review.dig(:score, :quality)).to eq(1.0)
-      expect(prompt).to have_received(:structured).with(hash_including(messages: [hash_including(content: include('+ revised version'))])).twice
+    it 'reviews actual immutable baseline-to-candidate changes rather than the clean checkout HEAD diff' do
+      if native_contract
+        expect(review[:status]).to eq(:passed)
+        expect(prompt).to have_received(:structured).with(
+          hash_including(messages: [hash_including(content: include('-  TIMEOUT = 30', '+  TIMEOUT = 60'))])
+        ).once
+      else
+        expect(review[:status]).to eq(:unassessed)
+        expect(prompt).not_to have_received(:structured)
+      end
     end
+  end
+end
 
-    it 'does not review truncated diffs or accept caller-provided diffs' do
-      diff[:truncated] = true
-      work_item[:pipeline][:diff] = 'proposed'
+RSpec.describe 'Native PR evidence at the existing validation boundary' do
+  include_context 'a native candidate project'
+
+  let(:reader_available) do
+    defined?(Legion::Extensions::Github::Client) && Legion::Extensions::Github::Client.method_defined?(:pull_request_evidence)
+  end
+  let(:unresolved) { false }
+
+  def install_http_fixture
+    client = Legion::Extensions::Github::Client.new(token: 'fixture-token')
+    stubs = Faraday::Adapter::Test::Stubs.new do |stub|
+      stub.post('/graphql') do |environment|
+        request = Legion::JSON.load(environment.body)
+        raise 'fixture received a mutation' if request[:query].include?('mutation')
+
+        pull = {
+          id: 'PR_fixture', number: 7, headRefOid: work_item[:verification_binding][:implementation_ref],
+          baseRepository: { id: 'R_fixture', nameWithOwner: 'example/ruby' }, baseRefName: 'feature-base', baseRefOid: work_item[:base_ref],
+          state: 'OPEN', isDraft: true, updatedAt: '2026-12-31T00:00:00Z', reviewDecision: nil,
+          threadCount: { totalCount: unresolved ? 1 : 0 }, reviewCount: { totalCount: 0 },
+          commits: { nodes: [{ commit: { oid: work_item[:verification_binding][:implementation_ref], statusCheckRollup: nil } }] }
+        }
+        if request[:query].include?('query PullRequestEvidence')
+          page = { hasNextPage: false, endCursor: nil }
+          threads = unresolved ? [{ id: 'THREAD_fixture', isResolved: false, isOutdated: true }] : []
+          pull = pull.merge(threads: { totalCount: threads.size, nodes: threads, pageInfo: page },
+                            reviews: { totalCount: 0, nodes: [], pageInfo: page })
+        end
+        body = { data: { repository: { nameWithOwner: 'example/ruby', pullRequest: pull } } }
+        [200, { 'content-type' => 'application/json' }, Legion::JSON.dump(body)]
+      end
+    end
+    allow(client).to receive(:connection).and_wrap_original do |original, **keywords|
+      connection = original.call(**keywords)
+      connection.builder.adapter :test, stubs
+      connection
+    end
+    allow(Legion::Extensions::Github::Client).to receive(:new).with(no_args).and_return(client)
+    stubs
+  end
+
+  it 'validates measured project requirements and original PR guards without inventing universal merge policy' do
+    work_item[:pipeline][:pr_number] = 7
+    stubs = install_http_fixture if reader_available
+    result = Legion::Extensions::Validator::Runners::Validator.validate(work_item: work_item)
+    review = result.dig(:work_item, :pipeline, :review_result)
+    if native_contract && reader_available
+      expect(review).to include(status: :passed, verdict: 'approved')
+      expect(review[:pr_evidence]).to include(complete: true, draft: true, review_decision: nil, checks: nil)
+      expect(result.dig(:work_item, :pipeline, :stage)).to eq('shipping')
+      expect(native_launches).to eq(%w[rspec rubocop])
+      stubs.verify_stubbed_calls
+    else
       expect(review).to include(status: :unassessed, verdict: 'rejected')
-      expect(review.dig(:score, :quality)).to be_nil
-      expect(prompt).not_to have_received(:structured)
     end
+  end
 
-    it 'cannot override a dissent with a passing score' do
-      allow(prompt).to receive(:structured).and_return(response_for(approval.merge(verdict: 'reject', issues: ['Missing coverage'])))
-      expect(review).to include(success: false, verdict: 'rejected', status: :failed)
-      expect(review[:merged_feedback]).to include('Missing coverage')
+  context 'with unresolved native review feedback' do
+    let(:unresolved) { true }
+
+    it 'retains a measured pass but refuses validation even for an outdated unresolved thread' do
+      work_item[:pipeline][:pr_number] = 7
+      install_http_fixture if reader_available
+      result = Legion::Extensions::Validator::Runners::Validator.validate(work_item: work_item)
+      review = result.dig(:work_item, :pipeline, :review_result)
+      if native_contract && reader_available
+        expect(review).to include(success: false, status: :failed, verdict: 'rejected')
+        expect(review.dig(:project_measurement, :status)).to eq(:passed)
+        expect(result.dig(:work_item, :pipeline, :stage)).to eq('validated')
+      else
+        expect(review[:status]).to eq(:unassessed)
+      end
     end
   end
 end

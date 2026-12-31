@@ -18,7 +18,7 @@ gem 'lex-validator'
 
 ## Configure a local project
 
-Load `lex-exec` 0.1.11 or later in the host and configure the receiver's canonical project directory under `extensions.validator.projects`.
+Configure the receiver's canonical trusted project directory under `extensions.validator.projects`. Ordinary local verification remains supported with Exec 0.1.11 or later. Native bound reports require Exec 0.1.25 or later; the Fleet candidate path additionally requires the compatible `CheckoutIdentity` contract (Exec 0.1.26). PR work uses the optional native `Github::Client#pull_request_evidence` contract when available (GitHub 0.3.19). Availability of these APIs is separate from package publication or deployment.
 
 ```json
 {
@@ -46,24 +46,20 @@ Use only projects whose source, dependencies, Gemfile and test configuration you
 ## Validate a work item
 
 ```ruby
-require 'legion/extensions/exec'
-require 'legion/extensions/validator'
-
-result = Legion::Extensions::Validator::Runners::Validator.validate(
-  work_item: {
-    work_item_id: 'example-1',
-    repo: { owner: 'example', name: 'ruby' },
-    config: { validation: { enabled: true, run_tests: true, run_lint: true } },
-    pipeline: { stage: 'implemented', trace: [], attempt: 0, feedback_history: [] }
-  }
-)
+# The existing Developer result carries the project-supplied check context
+# and the actual immutable candidate produced by successful native writes.
+result = Legion::Extensions::Validator::Runners::Validator.validate(results: developer_result)
 review = result.dig(:work_item, :pipeline, :review_result)
-approved = review[:success] && review[:status] == :passed && review[:verdict] == 'approved'
+review[:status] # :passed, :failed, or :unassessed
 ```
+
+The work item carries the existing native Exec binding at `verification_binding`: `project_ref`, `scope_ref`, `operation_id`, `implementation_ref`, `manifest`, `source_set_digest`, `check_contract_ref`, `check_contract_digest`, and `check_contract`. The project independently supplies the baseline source declaration and mandatory check contract. Developer preserves that context and emits its actual committed candidate. Existing `base_ref` retains the verified full immutable baseline commit across retries.
+
+Validator checks the configured native checkout, full candidate/base commits and lineage, exact declared source bytes, native report digest and terminal check executions. It checks the candidate again after optional review and PR reads. A branch name, path, success flag or PR number cannot substitute for this evidence. Missing, changed, unsupported or mismatched evidence is unassessed; it is never manufactured from the selected checkout.
 
 The outer `success` indicates that the runner produced a decision. Only the nested review establishes approval. The runner preserves the existing trace and accepts a direct `work_item:`, relationship `results:` as a Hash or JSON string, or `args:` containing a work item.
 
-Approved work enters `shipping`. A measured rejection stays at `validated` and appends one round to `pipeline.feedback_history`. Both decisions finish the validation task so a configured relationship can inspect the review. A completed task alone cannot distinguish them.
+Approved work enters `shipping`. A measured rejection stays at `validated` and appends one round to `pipeline.feedback_history`. Both decisions finish the validation task so a configured relationship can inspect the review. A completed task alone cannot distinguish them. The verdict is a validation result; the next owner retains its existing actions and native controls. Validator never merges, publishes or grants release authority.
 
 When evidence is missing, `validate` returns `status: 'task.skipped'` alongside the work item. The nested review stays `:unassessed`, the pipeline stays at `validated` and no feedback round is added. The job engine skips relationship checks and Synapse receives no success credit or penalty.
 
@@ -96,13 +92,17 @@ An interrupted report or an approval with outstanding issues cannot establish a 
 
 Optional reviews use the native `Legion::LLM::Helper#llm_structured` operation (Legion LLM 0.16.9 or later). The shared LLM owner retains routing, schema handling and retries. A valid structured result still requires every reviewer to return a consistent approval.
 
-Set `security_scan: true` to use the optional `lex-eval` security evaluator on `pipeline.changes`. Set `adversarial_review: true` to use the configured Legion LLM with the local Git diff against HEAD for those files. Review sends that diff to the configured model. The default limits are 100 Ruby, Rake or gemspec files, 1 MiB per file, five reviewers and 120 seconds per review round. Set the reviewer count in `config.implementation.validators`. Blank or truncated diffs and unavailable reviewers block approval.
+For bound candidates the requested review uses the actual native diff from immutable `base_ref` to `verification_binding.implementation_ref`; an empty or unverifiable diff supplies no approval.
 
-Skipping validation, tests or lint leaves the item unassessed. A work item with `pipeline.pr_number` also stays unassessed because local verification cannot establish the current remote head or resolution of external review threads. A passing local result only describes the actual checkout at verification time.
+Set `security_scan: true` to use the optional `lex-eval` security evaluator on `pipeline.changes`. Set `adversarial_review: true` to use the configured Legion LLM with the verified baseline-to-candidate Git diff for those files. Review sends that diff to the configured model. The default limits are 100 Ruby, Rake or gemspec files, 1 MiB per file, five reviewers and 120 seconds per review round. Set the reviewer count in `config.implementation.validators`. Blank or truncated diffs and unavailable reviewers block approval.
+
+Skipping validation, tests or lint leaves the item unassessed. PR-bearing candidates still receive their supported safe project measurement. The existing PR guards require fresh native evidence for the exact candidate head and no unresolved review threads, including outdated unresolved threads. Missing or changed PR evidence withholds overall approval while `project_measurement` retains the actual measured status, checks and score. An observed local failure remains corrective feedback.
+
+Other returned PR facts, such as draft state, review decision and reported CI contexts, do not create a universal merge policy. Validator does not invent approval counts, author/bot filters, default-branch rules or a global CI requirement inventory. Only the project's declared check requirements define its measurement. A successful validation is not merge authorization.
 
 ## Reuse an existing verification
 
-Trusted in-process callers can pass the direct result of Exec to the helper. Never accept this evidence from a model or remote request.
+Ordinary trusted in-process callers can still measure their own exact local Exec result without the Fleet candidate path or PR requirements. Scalar `score` and `passing?` calls keep their existing signatures. Never accept supplied result claims from a model or remote request as execution proof.
 
 ```ruby
 require 'legion/extensions/validator/helpers/quality_gate'
@@ -123,5 +123,7 @@ mkdir -p tmp
 bundle exec rspec --format json --out tmp/rspec_results.json --format progress --out tmp/rspec_progress.txt
 bundle exec rubocop -A
 ```
+
+The ordinary full suite runs against published Exec 0.1.25 and GitHub 0.3.8 and verifies supported local callers plus explicit newer-contract absence. The separate native companion lane pins the real owner implementations and exercises actual fixture Git commits, source/report checks and PR JSON/HTTP handling. Verification child processes and HTTP are substituted; no customer project, live delivery or merge is exercised.
 
 MIT

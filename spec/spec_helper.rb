@@ -3,6 +3,14 @@
 ENV['LEGION_DNS_BOOTSTRAP'] = 'false'
 
 require 'bundler/setup'
+require 'legion/extensions/exec'
+require 'legion/extensions/github/version'
+if Gem.loaded_specs.fetch('lex-github').version >= Gem::Version.new('0.3.19')
+  require 'legion/extensions/github/settings'
+  require 'legion/extensions/github/middleware/rate_limit'
+  require 'legion/extensions/github/middleware/scope_probe'
+  require 'legion/extensions/github/client'
+end
 require 'legion/extensions/validator'
 
 RSpec.configure do |config|

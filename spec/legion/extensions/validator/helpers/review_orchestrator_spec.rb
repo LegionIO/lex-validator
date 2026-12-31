@@ -37,8 +37,10 @@ RSpec.describe Legion::Extensions::Validator::Helpers::ReviewOrchestrator do
     end
 
     it 'propagates programming faults from a reviewer' do
-      allow(prompt).to receive(:structured).and_raise(NoMethodError, 'missing method')
-      expect { described_class.review(work_item: work_item, diff: '+ code', k: 1) }.to raise_error(NoMethodError)
+      [NoMethodError, TypeError, ArgumentError, FrozenError, NotImplementedError].each do |error|
+        allow(prompt).to receive(:structured).and_raise(error, 'invalid reviewer implementation')
+        expect { described_class.review(work_item: work_item, diff: '+ code', k: 1) }.to raise_error(error)
+      end
     end
 
     it 'preserves dissent and deduplicates feedback' do

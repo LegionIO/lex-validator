@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.5] - 2026-12-31
+
+- Restore the ordinary Fleet subscription and framework-controlled HTTP/MCP exposure without overriding operator settings.
+- Keep extension defaults in the owning Validator module and remove the separate settings module and route-exclusion helper. Import documented Fleet thresholds, weights and reviewer timeout during initialization, with explicit extension configuration taking precedence.
+- Propagate asynchronous reviewer programming errors while preserving unavailable-evidence outcomes for runtime failures.
+
 ## [0.2.4] - 2026-12-31
 
 - Use the native Legion LLM structured helper for optional reviews and validate its canonical result without inspecting provider response shapes.

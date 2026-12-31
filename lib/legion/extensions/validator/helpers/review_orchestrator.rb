@@ -2,7 +2,7 @@
 
 require 'concurrent'
 require 'legion/extensions/validator/helpers/checks'
-require 'legion/extensions/validator/settings'
+require 'legion/extensions/validator'
 require 'legion/json/helper'
 require 'legion/llm'
 require 'legion/llm/helper'
@@ -115,7 +115,10 @@ module Legion
               next result unless result.nil?
 
               if future.rejected?
-                raise future.reason if future.reason.is_a?(NoMethodError) || future.reason.is_a?(ArgumentError) || future.reason.is_a?(NotImplementedError)
+                case future.reason
+                when NameError, TypeError, ArgumentError, FrozenError, NotImplementedError
+                  raise future.reason
+                end
 
                 handle_exception(future.reason, level: :warn, operation: :validator_review, reviewer: i)
                 { verdict: 'reject', confidence: 0.0, error: :review_unavailable,

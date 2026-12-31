@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require 'legion/extensions/validator/settings'
+require 'legion/extensions/validator'
 require 'legion/extensions/validator/helpers/checks'
 
 module Legion

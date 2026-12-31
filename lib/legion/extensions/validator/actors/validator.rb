@@ -5,8 +5,6 @@ module Legion
     module Validator
       module Actor
         class Validator < Legion::Extensions::Actors::Subscription
-          remote_invocable false
-
           def runner_function
             'validate'
           end

@@ -1,15 +1,28 @@
 # lex-validator
 
-Validator measures a trusted local Ruby project and records a verdict in a Fleet work item. RSpec and RuboCop must both pass. Optional checks can block approval. A missing report, disabled check or unverified PR can never authorize shipping.
+Fleet pipeline validation for LegionIO. Validator receives implemented work items, measures tests and lint through Exec, runs requested security and adversarial review checks, and records the approval or structured feedback used by the next installed relationship.
+
+```text
+lex-assessor → lex-planner → lex-developer → lex-validator → ship
+                                                ↓
+                                      rejected → lex-developer
+```
+
+Validation uses measured evidence at that existing stage. The installed relationships own onward delivery and the release owner decides whether to ship. RSpec and RuboCop must both pass. Optional checks can block approval. A missing report, disabled check or unverified PR cannot establish approval.
+
+## Installation
+
+```ruby
+gem 'lex-validator'
+```
 
 ## Configure a local project
 
-Load `lex-exec` 0.1.11 or later in the host. Disable Exec subscriptions and MCP tools before discovery, then configure a canonical project directory under `extensions.validator.projects`.
+Load `lex-exec` 0.1.11 or later in the host and configure the receiver's canonical project directory under `extensions.validator.projects`.
 
 ```json
 {
   "extensions": {
-    "exec": { "remote_invocable": false, "mcp_tools": false },
     "validator": {
       "projects": { "example/ruby": "/srv/reviewed/ruby" },
       "quality_gate_threshold": 0.8,
@@ -24,7 +37,9 @@ Load `lex-exec` 0.1.11 or later in the host. Disable Exec subscriptions and MCP 
 }
 ```
 
-The project key is `owner/name` when the work item includes an owner, or just `name` otherwise. A work item cannot supply the checkout path, a shell command, a score or a test report. The default project list is empty. Validator keeps local dispatch available and opts out of remote subscriptions, generated HTTP routes and MCP tools.
+Defaults live in `Legion::Extensions::Validator.default_settings`. At initialization, existing `fleet.validation.quality_gate_threshold`, `fleet.validation.quality_weights` and `fleet.llm.validator_timeout_seconds` values populate the corresponding extension defaults. Explicit `extensions.validator` values take precedence. Load configuration before the extension; later changes to the legacy namespace do not replace already initialized native settings.
+
+The project key is `owner/name` when the work item includes an owner, or just `name` otherwise. A work item cannot supply the checkout path, a shell command, a score or a test report. The default project list is empty. The existing Validator subscription receives Fleet work items through the normal job engine. Local callers remain supported. The host owns HTTP/MCP exposure and honors normal configured opt-outs; this extension adds no blanket exposure override.
 
 Use only projects whose source, dependencies, Gemfile and test configuration you trust. Tests and RuboCop can execute project Ruby. Keep generated proposals outside these directories until reviewed. Exec runs the full suite and, if it succeeds, full lint against the existing frozen bundle. Exec creates fresh reports under the project's `tmp/` directory and installs no dependencies.
 
@@ -95,6 +110,10 @@ require 'legion/extensions/validator/helpers/quality_gate'
 verification = Legion::Extensions::Exec::Runners::Bundler.verify_project(path: reviewed_path)
 review = Legion::Extensions::Validator::Helpers::QualityGate.measure(verification: verification)
 ```
+
+## Transport
+
+The existing `Actor::Validator` subscription selects `Runners::Validator.validate` on the `lex.validator` exchange and `lex.validator.runners.validator` queue, using `lex.validator.runners.validator.#`. Framework actor defaults own acknowledgments, task generation and relationship checks. Native settings can disable or restrict this receiver.
 
 ## Development
 

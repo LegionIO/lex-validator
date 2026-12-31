@@ -18,12 +18,9 @@ RSpec.describe Legion::Extensions::Validator::Runners::Validator do
     }
   end
 
-  it 'keeps project execution local and exposes only validate as a runner operation' do
-    expect(Legion::Extensions::Validator.remote_invocable?).to be(false)
-    expect(Legion::Extensions::Validator.mcp_tools?).to be(false)
+  it 'exposes only validate as a runner operation' do
     expect(described_class.public_instance_methods(false)).to eq([:validate])
     expect(described_class.methods(false)).to be_empty
-    expect(described_class.skip_routes).to eq([:validate])
   end
 
   it 'obtains a single fresh report and preserves the pipeline without mutating the input' do

@@ -114,38 +114,19 @@ module Legion
           end
 
           def verified_report?(report:, **)
-            return false unless report.is_a?(Hash) && report[:schema_version] == 2 && report[:status] == :observed
-            return false unless report.slice(*IDENTITY_KEYS) == @binding.slice(*IDENTITY_KEYS)
-            return false unless report[:report].is_a?(Hash) && report.slice(*report[:report].keys) == report[:report]
-
-            envelope = report.slice(:schema_version, *IDENTITY_KEYS, :executions, :report)
-            return false unless Legion::Extensions::Exec::Helpers::SourceManifest.digest(value: envelope) == report[:report_digest]
-
-            complete_executions?(report: report)
+            Legion::Extensions::Validator::Helpers::TestRunner.bound_report_error(verification: report, binding: @binding, checks: CHECKS).nil?
           end
 
           def complete_executions?(report:, **)
-            executions = report[:executions]
-            return false unless executions.is_a?(Array) && executions.size == CHECKS.size && executions.all?(Hash)
-            return false unless executions.map { |row| row[:check] } == CHECKS && executions.map { |row| row[:start_id] }.uniq.size == CHECKS.size
-
-            executions.all? { |execution| terminal_check?(execution: execution, report: report[execution[:check].to_sym]) }
+            Legion::Extensions::Validator::Helpers::TestRunner.complete_executions?(report: report, checks: CHECKS)
           end
 
           def terminal_check?(execution:, report:, **)
-            return false unless report.is_a?(Hash) && report[:parsed].is_a?(Hash)
-            return false unless Legion::Extensions::Exec::Helpers::SourceManifest.checksum?(value: report[:report_sha256])
-
-            return false unless elapsed_known?(value: execution[:elapsed_seconds])
-
-            execution[:started] == true && execution[:terminal] == true && execution[:signal].nil? &&
-              execution[:start_id].is_a?(String) && !execution[:start_id].empty? &&
-              execution[:pid].is_a?(Integer) && execution[:pid].positive? &&
-              execution[:exit_code].is_a?(Integer) && execution[:exit_code] == report[:exit_code]
+            Legion::Extensions::Validator::Helpers::TestRunner.terminal_check?(execution: execution, report: report)
           end
 
           def elapsed_known?(value:, **)
-            value.is_a?(Numeric) && value.real? && value.finite? && value >= 0
+            Legion::Extensions::Validator::Helpers::TestRunner.elapsed_known?(value: value)
           end
 
           def unavailable

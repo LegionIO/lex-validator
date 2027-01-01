@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.9] - 2026-12-31
+
+- Verify supplied immutable native Ruby reports without executing the project again; share the existing schema, binding and execution checks with local candidate validation.
+- Preserve scoring and cutoff precision while carrying the verified project-only claim and original report/execution commitments.
+- Add a dormant native Project measurement receiver using optional Developer material custody and acknowledged material-effect replay; keep local callers independent and Project admission disabled by default.
+
 ## [0.2.8] - 2026-12-31
 
 - Keep only the existing validate operation in the routed runner; move its orchestration to the owning non-runner helper.

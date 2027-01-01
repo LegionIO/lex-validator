@@ -14,7 +14,7 @@ jobs:
     uses: LegionIO/.github/.github/workflows/ci.yml@main
     with:
       companion-gems: >-
-        {"lex-exec":{"repository":"LegionIO/lex-exec","ref":"d7a16872ece92adfbdee334e0ff525fe24580002"},"lex-github":{"repository":"LegionIO/lex-github","ref":"95651936be2b35228cd933836888e76b8249fa5f"}}
+        {"lex-exec":{"repository":"LegionIO/lex-exec","ref":"d7a16872ece92adfbdee334e0ff525fe24580002"},"lex-github":{"repository":"LegionIO/lex-github","ref":"95651936be2b35228cd933836888e76b8249fa5f"},"lex-developer":{"repository":"LegionIO/lex-developer","ref":"90d4327ae1d2fdb1959408dacefecdf236275aca"},"lex-tasker":{"repository":"LegionIO/lex-tasker","ref":"f6490a279c72a8054f96c060f4b4cc32505ae0d4"}}
 
   excluded-files:
     uses: LegionIO/.github/.github/workflows/excluded-files.yml@main

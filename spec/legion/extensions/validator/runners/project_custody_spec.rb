@@ -27,7 +27,10 @@ RSpec.describe Legion::Extensions::Validator::Runners::Project, 'native material
     Dir.mktmpdir('validator-material-') do |directory|
       input = File.join(directory, 'report.json')
       File.binwrite(input, Legion::JSON.dump({ bytes: bytes, digest: Digest::SHA256.hexdigest(bytes), expected: expected }))
-      %w[clean lost_ack lost_completion held_next].each do |scenario|
+      scenarios = %w[clean lost_ack lost_completion held_next]
+      tasker = Gem.loaded_specs['lex-tasker']
+      scenarios += %w[next_success next_graph_changed] if tasker && tasker.version >= Gem::Version.new('0.4.17')
+      scenarios.each do |scenario|
         database = File.join(directory, "#{scenario}.db")
         environment = { 'LEGION_MODE' => 'infra', 'LEGION_DNS_BOOTSTRAP' => 'false' }
         allow(Process).to receive(:spawn).with(hash_including(environment), RbConfig.ruby, fixture, input, database, scenario, any_args).and_call_original

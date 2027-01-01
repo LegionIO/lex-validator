@@ -19,7 +19,7 @@ module NativeProjectMeasurement
 
   def operation(source:, scenario:, **)
     result = {
-      action: 'measure', destination: { function_id: 17 }, input_ref: 'measure-input', effect_receipt_ref: 'measure-effect',
+      action: 'measure', destination: { function_id: source.fetch(:current_function_id, 17) }, input_ref: 'measure-input', effect_receipt_ref: 'measure-effect',
       materials: ['verification-report'], verification_ref: 'verification-report', verification_digest: source[:digest],
       verification_expected: source[:expected], next_stage: 'results-1',
       outputs: {
@@ -27,7 +27,7 @@ module NativeProjectMeasurement
         next_input:          { reference: 'results-input', role: 'assignment', max_bytes: 65_536, expected_absence: true }
       }
     }
-    unless scenario == 'held_next'
+    unless %w[held_next next_success next_graph_changed].include?(scenario)
       result.delete(:next_stage)
       result[:outputs].delete(:next_input)
     end
@@ -42,7 +42,8 @@ module NativeProjectMeasurement
       schema: 1, project_ref: source[:expected][:project_ref], request_ref: 'request-1', request_revision: 1, scope_ref: source[:expected][:scope_ref],
       request_kind: 'consequence', materials: [{ reference: 'verification-report', role: 'project_verification', byte_length: source[:bytes].bytesize,
                                                sha256: source[:digest] }],
-      operations: { 'measure-1': current, 'results-1': { action: 'record', destination: { function_id: 18 }, input_ref: 'results-input',
+      operations: { 'measure-1': current, 'results-1': { action: 'record', destination: { function_id: source.fetch(:next_function_id, 18) },
+                                                       input_ref: 'results-input',
                                                        effect_receipt_ref: 'results-effect', outputs: {} } }
     }
     saved = owner.record_request(project_ref: request[:project_ref], request_ref: request[:request_ref], revision: 1, request: request,
@@ -57,7 +58,38 @@ module NativeProjectMeasurement
     bytes = schema.bytes(value: assignment)
     Legion::Extensions::Developer::Data::Model::DeveloperMaterial.commit(request: row, reference: 'measure-input', role: 'assignment', bytes: bytes,
                                                                          task_context: context)
-    { scope_ref: request[:scope_ref], operation_id: 'measure-1', input_ref: 'measure-input', input_digest: schema.digest(bytes: bytes) }
+    { arguments: { scope_ref: request[:scope_ref], operation_id: 'measure-1', input_ref: 'measure-input', input_digest: schema.digest(bytes: bytes) },
+      request:   saved }
+  end
+
+  def retained_graph(source:, **)
+    require 'legion/extensions/tasker'
+    require 'legion/extensions/tasker/runners/task_manager'
+    extension = Legion::Data::Model::Extension.create(name: 'validator-fixture', namespace: 'Legion::Extensions::Validator', exchange: 'lex.validator')
+    current = Legion::Data::Model::Runner.create(extension_id: extension.id, name: 'project', queue: 'project',
+                                                 namespace: 'Legion::Extensions::Validator::Runners::Project')
+    target = Legion::Data::Model::Runner.create(extension_id: extension.id, name: 'target', queue: 'target', namespace: 'Example::Target')
+    trigger = Legion::Data::Model::Function.create(runner_id: current.id, name: 'measure')
+    action = Legion::Data::Model::Function.create(runner_id: target.id, name: 'record')
+    chain = Legion::Data::Model::Chain.create(name: 'validator.fixture')
+    relationship = Legion::Data::Model::Relationship.create(chain_id: chain.id, trigger_id: trigger.id, action_id: action.id, allow_new_chains: false)
+    source[:current_function_id] = trigger.id
+    source[:next_function_id] = action.id
+    { chain: chain, trigger: trigger, relationship: relationship }
+  end
+
+  def retained_task(prepared:, context:, graph:, **)
+    manager = Legion::Extensions::Tasker::Runners::TaskManager
+    chain = graph[:chain]
+    revision = manager.graph_revision(chain_id: chain.id, tenant_id: context[:tenant_id])
+    check(value: revision[:success])
+    binding = { chain_id: chain.id, chain_name: chain[:name], root_function_id: graph[:trigger].id, scope_kind: 'project',
+                scope_ref: prepared[:arguments][:scope_ref], tenant_id: context[:tenant_id], request_revision: prepared[:request][:request_revision],
+                request_digest: prepared[:request][:request_digest], graph_revision: revision[:graph_revision] }
+    root = Legion::Data::Model::Task.create(function_id: graph[:trigger].id, status: 'task.completed', tenant_id: context[:tenant_id])
+    task = Legion::Data::Model::Task.create(function_id: graph[:trigger].id, status: 'task.running', tenant_id: context[:tenant_id],
+                                            parent_id: root.id, master_id: root.id, chain_id: chain.id, payload: Legion::JSON.dump({ entry_binding: binding }))
+    context.merge!(task_id: task.id, parent_id: root.id, master_id: root.id, function_id: graph[:trigger].id, chain_id: chain.id, entry_binding: binding)
   end
 
   def instrumentation(owner:, scenario:, observed:, **)
@@ -79,15 +111,18 @@ module NativeProjectMeasurement
 
   def first_attempt(receiver:, arguments:, scenario:, **)
     receiver.measure(**arguments)
-    check(value: %w[clean held_next].include?(scenario))
+    check(value: %w[clean held_next next_success next_graph_changed].include?(scenario))
   rescue NativeProjectMeasurement::Interrupted
     check(value: %w[lost_ack lost_completion].include?(scenario))
   end
 
   def assert_result(result:, replay:, before:, scenario:, **)
     if scenario == 'held_next'
-      check(value: result[:success] == false && result[:reason] == :next_binding_unavailable && result[:measurement_outcome] == 'passed')
+      check(value: result[:success] == false && %i[next_binding_unavailable
+                                                   next_assignment_unavailable].include?(result[:reason]) && result[:measurement_outcome] == 'passed')
       check(value: !result.key?(:next))
+    elsif scenario == 'next_graph_changed'
+      check(value: result[:success] == false && result[:reason] == :graph_revision_mismatch && !result.key?(:next))
     else
       check(value: result[:success] && result[:status] == 'task.completed' && result[:outcome] == 'passed')
     end
@@ -95,17 +130,17 @@ module NativeProjectMeasurement
     check(value: result[:effect] == before[:receipt]) unless scenario == 'lost_ack'
   end
 
-  def assert_material(owner:, arguments:, context:, result:, **)
+  def assert_material(owner:, arguments:, context:, result:, scenario:, **)
     material = owner.read_material(scope_ref: arguments[:scope_ref], operation_id: arguments[:operation_id], reference: result[:measurement_ref],
                                    digest: result[:measurement_digest], role: 'project_measurement', task_context: context)
     check(value: material[:success] && Legion::JSON.load(material[:material]).dig(:score, :aggregate).is_a?(Float))
     check(value: result[:effect].dig(:payload, :effect, :kind) == 'material')
     check(value: result[:effect][:payload][:observed_result].keys.sort == %i[byte_length digest reference success])
     check(value: Legion::Extensions::Developer::Data::Model::DeveloperEffect.count == 1)
-    check(value: Legion::Extensions::Developer::Data::Model::DeveloperMaterial.count == 3)
+    check(value: Legion::Extensions::Developer::Data::Model::DeveloperMaterial.count == (scenario.start_with?('next_') ? 4 : 3))
   end
 
-  def exercise(arguments:, context:, scenario:, **)
+  def exercise(arguments:, context:, scenario:, graph: nil, **)
     owner = Legion::Extensions::Developer::Helpers::ProjectRequest
     receiver = Legion::Extensions::Validator::Runners::Project
     observed = { measurements: 0, interrupted: false }
@@ -115,15 +150,30 @@ module NativeProjectMeasurement
     trace.disable
     before = owner.effect(scope_ref: arguments[:scope_ref], operation_id: arguments[:operation_id], task_context: context)
     check(value: before[:state] == (scenario == 'lost_ack' ? :admitted : :completed))
+    graph[:relationship].update(active: false) if scenario == 'next_graph_changed'
     trace.enable
     recovered = receiver.measure(**arguments)
     replay = receiver.measure(**arguments)
     trace.disable
     assert_result(result: recovered, replay: replay, before: before, scenario: scenario)
     check(value: observed[:measurements] == 1)
-    assert_material(owner: owner, arguments: arguments, context: context, result: recovered)
+    assert_material(owner: owner, arguments: arguments, context: context, result: recovered, scenario: scenario)
+    assert_next(owner: owner, arguments: arguments, context: context, result: recovered) if scenario == 'next_success'
   ensure
     trace&.disable
+  end
+
+  def assert_next(owner:, arguments:, context:, result:, **)
+    following = result.fetch(:next)
+    material = owner.read_material(scope_ref: arguments[:scope_ref], operation_id: arguments[:operation_id], reference: following[:input_ref],
+                                   digest: following[:input_digest], role: 'assignment', task_context: context)
+    check(value: material[:success])
+    assignment = Legion::JSON.load(material[:material])
+    check(value: following[:operation_id] == 'results-1' && assignment[:predecessor_effect_ref] == result[:effect][:reference] &&
+                 assignment[:predecessor_effect_digest] == result[:effect][:digest])
+    check(value: assignment[:measurement_ref] == result[:measurement_ref] && assignment[:measurement_digest] == result[:measurement_digest])
+    check(value: Legion::Extensions::Developer::Helpers::ProjectSchema.bytes(value: assignment).b == material[:material].b)
+    check(value: Legion::Data::Model::Task.count == 2)
   end
 
   def run(input_path:, database_path:, scenario:, **)
@@ -136,11 +186,13 @@ module NativeProjectMeasurement
     Legion::Extensions::Developer.build_settings
     Legion::Extensions::Developer.build_data
     Legion::Data::Model::Tenant.create(tenant_id: 'tenant-a', name: 'Synthetic material fixture')
-    context = { tenant_id: 'tenant-a', task_id: 8, parent_id: 3, master_id: 3, function_id: 17 }
+    graph = retained_graph(source: source) if scenario.start_with?('next_')
+    context = { tenant_id: 'tenant-a', task_id: 8, parent_id: 3, master_id: 3, function_id: source.fetch(:current_function_id, 17) }
     Thread.current[:legion_context] = context
     Legion::Settings.with_overlay(extensions: { developer: { custody: { enabled: true } } }) do
-      arguments = prepare_assignment(source: source, context: context, scenario: scenario)
-      exercise(arguments: arguments, context: context, scenario: scenario)
+      prepared = prepare_assignment(source: source, context: context, scenario: scenario)
+      retained_task(prepared: prepared, context: context, graph: graph) if graph
+      exercise(arguments: prepared[:arguments], context: context, scenario: scenario, graph: graph)
     end
     check(value: Legion::Extensions::Developer.instance_variable_get(:@actors).nil? && Legion::Settings[:transport][:connected] != true)
     puts 'native-project-material-replay-passed'

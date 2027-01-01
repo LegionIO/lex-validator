@@ -86,7 +86,8 @@ module NativeProjectMeasurement
     binding = { chain_id: chain.id, chain_name: chain[:name], root_function_id: graph[:trigger].id, scope_kind: 'project',
                 scope_ref: prepared[:arguments][:scope_ref], tenant_id: context[:tenant_id], request_revision: prepared[:request][:request_revision],
                 request_digest: prepared[:request][:request_digest], graph_revision: revision[:graph_revision] }
-    root = Legion::Data::Model::Task.create(function_id: graph[:trigger].id, status: 'task.completed', tenant_id: context[:tenant_id])
+    root = Legion::Data::Model::Task.create(function_id: graph[:trigger].id, status: 'task.completed', tenant_id: context[:tenant_id],
+                                            payload: Legion::JSON.dump({ entry_binding: binding }))
     task = Legion::Data::Model::Task.create(function_id: graph[:trigger].id, status: 'task.running', tenant_id: context[:tenant_id],
                                             parent_id: root.id, master_id: root.id, payload: Legion::JSON.dump({ entry_binding: binding }))
     context.merge!(task_id: task.id, parent_id: root.id, master_id: root.id, function_id: graph[:trigger].id, chain_id: chain.id, entry_binding: binding)
@@ -173,6 +174,11 @@ module NativeProjectMeasurement
                  assignment[:predecessor_effect_digest] == result[:effect][:digest])
     check(value: assignment[:measurement_ref] == result[:measurement_ref] && assignment[:measurement_digest] == result[:measurement_digest])
     check(value: Legion::Extensions::Developer::Helpers::ProjectSchema.bytes(value: assignment).b == material[:material].b)
+    task = Legion::Data::Model::Task[context[:task_id]]
+    current = Legion::Data::Model::Function[context[:function_id]]
+    target = Legion::Data::Model::Function[assignment.dig(:destination, :function_id)]
+    check(value: task[:function_id] == current.id && current[:name] == 'measure' && target[:name] == 'record')
+    check(value: current.runner[:namespace] == 'Legion::Extensions::Validator::Runners::Project')
     check(value: Legion::Data::Model::Task.count == 2)
   end
 
@@ -195,7 +201,7 @@ module NativeProjectMeasurement
       exercise(arguments: prepared[:arguments], context: context, scenario: scenario, graph: graph)
     end
     check(value: Legion::Extensions::Developer.instance_variable_get(:@actors).nil? && Legion::Settings[:transport][:connected] != true)
-    puts 'native-project-material-replay-passed'
+    puts "native-project-material-replay-passed:#{scenario}"
   ensure
     Legion::Data.shutdown
     Legion::Settings.loader.settings[:data] = previous_data

@@ -13,6 +13,12 @@ RSpec.describe Legion::Extensions::Validator::Runners::Project, 'native material
   before { allow(SecureRandom).to receive(:uuid).and_return('native-rspec', 'native-rubocop') }
 
   it 'uses genuine selected material custody for replay and both interruption boundaries, or explicitly reports its absence' do
+    if File.directory?('.ci-dependencies')
+      expected_versions = { 'lex-developer' => '0.1.8', 'lex-tasker' => '0.4.17', 'lex-exec' => '0.1.27', 'lex-github' => '0.3.19' }
+      expected_versions.each do |name, version|
+        expect(Gem.loaded_specs[name]&.version&.to_s).to eq(version), "native companion #{name} must be actually activated"
+      end
+    end
     unless custody_available
       result = described_class.measure(scope_ref: 'scope-1', operation_id: 'measure-1', input_ref: 'measure-input', input_digest: 'a' * 64)
       expect(result).to include(success: false, reason: :custody_unavailable)
@@ -36,7 +42,7 @@ RSpec.describe Legion::Extensions::Validator::Runners::Project, 'native material
         allow(Process).to receive(:spawn).with(hash_including(environment), RbConfig.ruby, fixture, input, database, scenario, any_args).and_call_original
         stdout, stderr, status = Open3.capture3(environment, RbConfig.ruby, fixture, input, database, scenario)
         expect(status.success?).to be(true), stderr
-        expect(stdout).to include('native-project-material-replay-passed')
+        expect(stdout).to include("native-project-material-replay-passed:#{scenario}")
       end
     end
     expect(native_launches).to eq(%w[rspec rubocop])

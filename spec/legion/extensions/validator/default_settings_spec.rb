@@ -54,4 +54,19 @@ RSpec.describe Legion::Extensions::Validator do
     expect(policy).to include(quality_gate_threshold: 0, validator_timeout_seconds: 0)
     expect(policy[:quality_weights][:completeness]).to eq(0)
   end
+
+  it 'keeps Project actor admission dormant without changing delivery location' do
+    initialize_settings
+    expect(Legion::Settings[:extensions][:validator].dig(:runners, :project)).to include(enabled: false, remote_invocable: true)
+    expect(described_class.data_required?).to be(false)
+  end
+
+  it 'uses explicitly configured Project admission for Data preflight before defaults merge' do
+    loader.settings[:extensions] = {}
+    expect(described_class.data_required?).to be(false)
+    loader.settings[:extensions] = { validator: { runners: { project: { enabled: true, remote_invocable: false } } } }
+    expect(described_class.data_required?).to be(true)
+    initialize_settings(explicit: { runners: { project: { enabled: false } } })
+    expect(described_class.data_required?).to be(false)
+  end
 end

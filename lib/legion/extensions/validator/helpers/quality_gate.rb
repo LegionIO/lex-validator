@@ -34,11 +34,15 @@ module Legion
             scores[:aggregate] = nil if status == :unassessed
             issues << 'Quality score below threshold' if status == :failed && issues.empty?
             approved = status == :passed
-            {
+            measurement = {
               success: approved, status: status, verdict: approved ? 'approved' : 'rejected',
               checks: checks, score: scores, measured_dimensions: dimensions.compact.keys,
               issues: issues, merged_feedback: issues.uniq
             }
+            if verification[:verified_binding].is_a?(Hash)
+              measurement = measurement.merge(claim: :project_verification, verification: verification[:verified_binding])
+            end
+            measurement
           end
 
           def score(completeness:, correctness:, quality:, security:, threshold: nil, **)

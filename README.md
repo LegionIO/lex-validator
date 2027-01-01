@@ -115,6 +115,28 @@ verification = Legion::Extensions::Exec::Runners::Bundler.verify_project(path: r
 review = Legion::Extensions::Validator::Helpers::QualityGate.measure(verification: verification)
 ```
 
+## Measure a supplied project report
+
+`Helpers::TestRunner.verify_report(verification:, expected:, **)` reads an already decoded immutable native Ruby report. It performs no project lookup, checkout observation or execution. Existing candidate validation shares its native schema, binding, digest and terminal-execution checks with this reader.
+
+Supply independent expectations from the original project/check owner: `project_ref`, `scope_ref`, original verification `operation_id`, `implementation_ref`, `source_set_digest`, `check_contract_ref`, `check_contract_digest`, ordered `checks: ['rspec', 'rubocop']`, `report_digest` and `execution_refs`. The execution references are the original parent-generated `start_id` strings in check order; they must be nonempty and distinct. Never derive these expectations from the submitted report.
+
+Also supply `expected[:material_bytes]` and `expected[:material_digest]` for the exact original report material. Its raw SHA-256 and decoded value must match independently; that byte commitment is separate from Exec's native `report_digest`. Do not reserialize a received object to manufacture the original bytes. Unbound reports retain their trusted local path. Python native-suite reports are unsupported.
+
+A valid report retains Exec's shape and adds its exact `verified_binding` and `execution_refs`. `QualityGate.measure` carries that binding as `verification` with `claim: :project_verification`; its checks, score, precision, threshold and historical verdict strings are unchanged. A complete failed suite remains failed. Missing or interrupted evidence remains unassessed.
+
+## Dormant Project receiver
+
+`Runners::Project.measure(scope_ref:, operation_id:, input_ref:, input_digest:, **)` consumes a declared project assignment through optional native Developer custody. It requires the compatible `lex-developer >= 0.1.8` material/recovery contract only when invoked. Generic report translation, scalar measurement, local validation and review remain usable without Developer, GAIA, Growth or Synapse.
+
+The immutable assignment declares `verification_ref`, `verification_digest` and `verification_expected`; the report uses material role `project_verification`. The receiver commits only its assigned `outputs[:project_measurement]` slot, using role `project_measurement`. Optional `security_ref`/`security_digest` and `review_ref`/`review_digest` supply complete existing reports under their corresponding roles; this path performs no scans or model calls.
+
+Actual acknowledged material publication is the effect. Native custody admits intent, records the returned material reference/digest/byte length, verifies the stored original bytes and completes the same receipt. Full scores stay in measurement JSON bytes; bounded effect evidence contains the actual material acknowledgment. Replay reopens that material and receipt without measuring or executing again. A declared successor requires the compatible native `TaskManager.next_assignment` read to verify the original installed edge and admitted graph against the declared next operation. Only then can the preassigned `assignment` material bind the completed effect receipt and be returned under `next`; Tasker still owns dispatch. Until that read is available and qualified, `next_binding_unavailable` retains the completed measurement reference/digest, `measurement_outcome` and effect receipt, without successor bytes or remeasurement. Terminal requests without a selected successor make no Tasker call or component lookup.
+
+Project actor admission defaults to `extensions.validator.runners.project.enabled: false`. Its separate `remote_invocable: true` setting selects broker location when enabled; it is not an authorization decision. The literal subscription tunes prefetch to one and otherwise uses native lifecycle, routing, acknowledgments and retry. Standard generated transport supplies `lex.validator.runners.project.#` on `lex.validator`; no second queue path is introduced. Native HTTP/operator controls remain in place, and the new definition excludes MCP tool discovery.
+
+Enable the native runner flag in host configuration before a normal boot only for a qualified deployment. That same explicitly configured flag selects the existing Data service requirement before extension-default merging. Missing managed custody holds Project alone. Source or package availability does not establish loaded deployment, broker delivery, restart or reversal; new project graphs remain inactive until their owners verify those separately.
+
 ## Transport
 
 The existing `Actor::Validator` subscription selects `Runners::Validator.validate` on the `lex.validator` exchange and `lex.validator.runners.validator` queue, using `lex.validator.runners.validator.#`. Framework actor defaults own acknowledgments, task generation and relationship checks. Native settings can disable or restrict this receiver.
@@ -130,6 +152,6 @@ bundle exec rspec --format json --out tmp/rspec_results.json --format progress -
 bundle exec rubocop -A
 ```
 
-The ordinary full suite runs against published Exec 0.1.25 and GitHub 0.3.8 and verifies supported local callers plus explicit newer-contract absence. The separate native companion lane pins the real owner implementations and exercises actual fixture Git commits, source/report checks and PR JSON/HTTP handling. Verification child processes and HTTP are substituted; no customer project, live delivery or merge is exercised. This qualifies the native protocol and controlled material/identity cases, not every real project, execution isolation, publication or deployment.
+The ordinary full suite runs against published Exec 0.1.25 and GitHub 0.3.8, uses released Host interfaces only for development framework tests, and verifies supported local callers plus explicit optional-contract absence. The separate native companion lane pins the real owner implementations and exercises actual fixture Git commits, source/report checks and PR JSON/HTTP handling. Verification child processes and HTTP are substituted; no customer project, live delivery or merge is exercised. This qualifies the native protocol and controlled material/identity cases, not every real project, execution isolation, publication or deployment.
 
 MIT

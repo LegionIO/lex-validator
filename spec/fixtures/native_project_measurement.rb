@@ -88,7 +88,7 @@ module NativeProjectMeasurement
                 request_digest: prepared[:request][:request_digest], graph_revision: revision[:graph_revision] }
     root = Legion::Data::Model::Task.create(function_id: graph[:trigger].id, status: 'task.completed', tenant_id: context[:tenant_id])
     task = Legion::Data::Model::Task.create(function_id: graph[:trigger].id, status: 'task.running', tenant_id: context[:tenant_id],
-                                            parent_id: root.id, master_id: root.id, chain_id: chain.id, payload: Legion::JSON.dump({ entry_binding: binding }))
+                                            parent_id: root.id, master_id: root.id, payload: Legion::JSON.dump({ entry_binding: binding }))
     context.merge!(task_id: task.id, parent_id: root.id, master_id: root.id, function_id: graph[:trigger].id, chain_id: chain.id, entry_binding: binding)
   end
 

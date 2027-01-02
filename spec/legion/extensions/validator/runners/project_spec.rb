@@ -20,6 +20,8 @@ RSpec.describe Legion::Extensions::Validator::Runners::Project do
   end
 
   it 'declines unavailable optional custody without executing local verification' do
+    allow(Gem).to receive(:loaded_specs).and_return(Gem.loaded_specs.except('lex-developer'))
+    allow(Gem::Specification).to receive(:find_all_by_name).with('lex-developer', '>= 0.1.8').and_return([])
     allow(Legion::Extensions::Validator::Helpers::TestRunner).to receive(:verify_project)
     result = described_class.measure(**arguments)
     expect(result).to include(arguments.merge(success: false, status: 'task.failed', outcome: 'declined', reason: :custody_unavailable))

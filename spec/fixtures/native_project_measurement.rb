@@ -34,8 +34,8 @@ module NativeProjectMeasurement
     result
   end
 
-  def prepare_assignment(source:, context:, scenario:, **)
-    owner = Legion::Extensions::Developer::Helpers::ProjectRequest
+  def prepare_assignment(source:, context:, scenario:, local: false, **)
+    owner = local ? Legion::Extensions::Developer::Helpers::LocalProjectRequest : Legion::Extensions::Developer::Helpers::ProjectRequest
     schema = Legion::Extensions::Developer::Helpers::ProjectSchema
     current = operation(source: source, scenario: scenario)
     request = {
@@ -46,10 +46,16 @@ module NativeProjectMeasurement
                                                        input_ref: 'results-input',
                                                        effect_receipt_ref: 'results-effect', outputs: {} } }
     }
+    request[:initial_assignment] = { operation_id: 'measure-1', max_bytes: 65_536 } if local
     saved = owner.record_request(project_ref: request[:project_ref], request_ref: request[:request_ref], revision: 1, request: request,
                                  expected_revision: nil, task_context: context,
                                  initial_materials: [{ reference: 'verification-report', role: 'project_verification', bytes: source[:bytes] }])
     check(value: saved[:success])
+    if local
+      committed = owner.commit_initial_assignment(project_ref: request[:project_ref], request_ref: request[:request_ref], task_context: context)
+      check(value: committed[:success])
+      return { arguments: committed.slice(:scope_ref, :operation_id, :input_ref, :input_digest), request: saved }
+    end
     row = Legion::Extensions::Developer::Data::Model::DeveloperRequest.reopen(invocation_ref: saved[:invocation_ref],
                                                                               invocation_digest: saved[:invocation_digest], task_context: context)
     assignment = current.except(:input_ref, :materials).merge(schema: 1, project_ref: request[:project_ref], request_ref: request[:request_ref],
@@ -131,18 +137,25 @@ module NativeProjectMeasurement
     check(value: result[:effect] == before[:receipt]) unless scenario == 'lost_ack'
   end
 
-  def assert_material(owner:, arguments:, context:, result:, scenario:, **)
+  def assert_material(owner:, arguments:, context:, result:, scenario:, local: false, **)
     material = owner.read_material(scope_ref: arguments[:scope_ref], operation_id: arguments[:operation_id], reference: result[:measurement_ref],
                                    digest: result[:measurement_digest], role: 'project_measurement', task_context: context)
     check(value: material[:success] && Legion::JSON.load(material[:material]).dig(:score, :aggregate).is_a?(Float))
     check(value: result[:effect].dig(:payload, :effect, :kind) == 'material')
     check(value: result[:effect][:payload][:observed_result].keys.sort == %i[byte_length digest reference success])
-    check(value: Legion::Extensions::Developer::Data::Model::DeveloperEffect.count == 1)
-    check(value: Legion::Extensions::Developer::Data::Model::DeveloperMaterial.count == (scenario.start_with?('next_') ? 4 : 3))
+    if local
+      check(value: Legion::Data::Model::Local::Developer::Effect.on.count == 1)
+      check(value: Legion::Data::Model::Local::Developer::Material.on.count == 3)
+      check(value: result[:effect].dig(:payload, :request).keys.sort == %i[project_ref request_digest request_ref request_revision scope_ref])
+      check(value: result[:effect].dig(:payload, :effect).keys.sort == %i[identity kind task_id])
+    else
+      check(value: Legion::Extensions::Developer::Data::Model::DeveloperEffect.count == 1)
+      check(value: Legion::Extensions::Developer::Data::Model::DeveloperMaterial.count == (scenario.start_with?('next_') ? 4 : 3))
+    end
   end
 
-  def exercise(arguments:, context:, scenario:, graph: nil, **)
-    owner = Legion::Extensions::Developer::Helpers::ProjectRequest
+  def exercise(arguments:, context:, scenario:, graph: nil, local: false, **)
+    owner = local ? Legion::Extensions::Developer::Helpers::LocalProjectRequest : Legion::Extensions::Developer::Helpers::ProjectRequest
     receiver = Legion::Extensions::Validator::Runners::Project
     observed = { measurements: 0, interrupted: false }
     trace = instrumentation(owner: owner, scenario: scenario, observed: observed)
@@ -158,7 +171,7 @@ module NativeProjectMeasurement
     trace.disable
     assert_result(result: recovered, replay: replay, before: before, scenario: scenario)
     check(value: observed[:measurements] == 1)
-    assert_material(owner: owner, arguments: arguments, context: context, result: recovered, scenario: scenario)
+    assert_material(owner: owner, arguments: arguments, context: context, result: recovered, scenario: scenario, local: local)
     assert_next(owner: owner, arguments: arguments, context: context, result: recovered) if scenario == 'next_success'
   ensure
     trace&.disable
@@ -207,6 +220,35 @@ module NativeProjectMeasurement
     Legion::Settings.loader.settings[:data] = previous_data
     Thread.current[:legion_context] = nil
   end
+
+  def run_local(input_path:, database_path:, scenario:, **)
+    require 'legion/extensions/developer/helpers/local_project_request'
+    source = Legion::JSON.load(File.binread(input_path))
+    Legion::Extensions::Developer.build_settings
+    Legion::Data::Local.setup(database: database_path)
+    context = { task_id: 8, function_id: 17, principal_id: 'fixture-owner', principal_type: :human,
+                principal_source: :process, operation_owner: :process }
+    Thread.current[:legion_context] = context
+    Legion::Settings.with_overlay(extensions: { developer: { custody: { enabled: false, local_enabled: true } } }) do
+      phase = scenario.delete_prefix('local_')
+      prepared = prepare_assignment(source: source, context: context, scenario: phase, local: true)
+      exercise(arguments: prepared[:arguments], context: context, scenario: phase, local: true)
+      Thread.current[:legion_context] = context.merge(principal_id: 'another-owner')
+      refused = Legion::Extensions::Validator::Runners::Project.measure(**prepared[:arguments])
+      check(value: refused[:success] == false && !refused.key?(:measurement_ref))
+      check(value: Legion::Data::Model::Local::Developer::Effect.on.count == 1)
+    end
+    check(value: Legion::Settings[:transport][:connected] != true)
+    puts "native-project-material-replay-passed:#{scenario}"
+  ensure
+    Legion::Data::Local.shutdown
+    Thread.current[:legion_context] = nil
+  end
 end
 
-NativeProjectMeasurement.run(input_path: ARGV.fetch(0), database_path: ARGV.fetch(1), scenario: ARGV.fetch(2))
+arguments = { input_path: ARGV.fetch(0), database_path: ARGV.fetch(1), scenario: ARGV.fetch(2) }
+if arguments[:scenario].start_with?('local_')
+  NativeProjectMeasurement.run_local(**arguments)
+else
+  NativeProjectMeasurement.run(**arguments)
+end

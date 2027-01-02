@@ -14,7 +14,7 @@ RSpec.describe Legion::Extensions::Validator::Runners::Project, 'native material
 
   it 'uses genuine selected material custody for replay and both interruption boundaries, or explicitly reports its absence' do
     if File.directory?('.ci-dependencies')
-      expected_versions = { 'lex-developer' => '0.1.8', 'lex-tasker' => '0.4.17', 'lex-exec' => '0.1.27', 'lex-github' => '0.3.19' }
+      expected_versions = { 'lex-developer' => '0.1.15', 'lex-tasker' => '0.4.17', 'lex-exec' => '0.1.27', 'lex-github' => '0.3.19' }
       expected_versions.each do |name, version|
         expect(Gem.loaded_specs[name]&.version&.to_s).to eq(version), "native companion #{name} must be actually activated"
       end
@@ -34,6 +34,9 @@ RSpec.describe Legion::Extensions::Validator::Runners::Project, 'native material
       input = File.join(directory, 'report.json')
       File.binwrite(input, Legion::JSON.dump({ bytes: bytes, digest: Digest::SHA256.hexdigest(bytes), expected: expected }))
       scenarios = %w[clean lost_ack lost_completion held_next]
+      if Gem.loaded_specs['lex-developer'].version >= Gem::Version.new('0.1.15')
+        scenarios += %w[local_clean local_lost_ack local_lost_completion local_held_next]
+      end
       tasker = Gem.loaded_specs['lex-tasker']
       scenarios += %w[next_success next_graph_changed] if tasker && tasker.version >= Gem::Version.new('0.4.17')
       scenarios.each do |scenario|

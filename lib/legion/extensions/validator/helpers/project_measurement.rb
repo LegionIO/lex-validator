@@ -13,6 +13,7 @@ module Legion
           include Legion::Extensions::Helpers::Lex
 
           MINIMUM_DEVELOPER_VERSION = '0.1.8'
+          MINIMUM_LOCAL_DEVELOPER_VERSION = '0.1.15'
           MINIMUM_TASKER_VERSION = '0.4.17'
 
           def initialize(scope_ref:, operation_id:, input_ref:, input_digest:, **)
@@ -21,9 +22,10 @@ module Legion
 
           def call(**)
             return declined(reason: :invalid_reference) unless @arguments.values.all? { |value| value.is_a?(String) && !value.empty? }
-            return declined(reason: :custody_unavailable) unless load_custody
 
             @task_context = Legion::Context.current_task_context
+            return declined(reason: :custody_unavailable) unless load_custody
+
             perform
           end
 
@@ -34,6 +36,12 @@ module Legion
 
             require 'legion/extensions/developer/helpers/project_request'
             @owner = Legion::Extensions::Developer::Helpers::ProjectRequest
+            @local_custody = false
+            if specification.version >= Gem::Version.new(MINIMUM_LOCAL_DEVELOPER_VERSION)
+              require 'legion/extensions/developer/helpers/local_project_request'
+              @local_custody = Legion::Extensions::Developer::Helpers::LocalProjectRequest.local_candidate?(task_context: @task_context)
+              @owner = Legion::Extensions::Developer::Helpers::LocalProjectRequest if @local_custody
+            end
             true
           rescue LoadError => e
             handle_exception(e, level: :warn, operation: :validator_project_custody)
@@ -117,7 +125,12 @@ module Legion
           def complete_material_effect(acknowledgement:, **)
             original = @prior[:receipt]
             change_effect(state: :completed, acknowledgement: acknowledgement)
-            @owner.reject!(reason: :effect_conflict) unless @prior[:receipt] == original
+            valid = if @local_custody
+                      @prior[:receipt]&.dig(:payload, :observed_result) == acknowledgement
+                    else
+                      @prior[:receipt] == original
+                    end
+            @owner.reject!(reason: :effect_conflict) unless valid
           end
 
           def change_effect(state:, acknowledgement:, **)
@@ -130,13 +143,22 @@ module Legion
           end
 
           def evidence(acknowledgement:, **)
+            request = {
+              project_ref: @assignment[:project_ref], request_ref: @assignment[:request_ref],
+              request_revision: @assignment[:request_revision], request_digest: @assignment[:request_digest]
+            }
+            effect = { kind: 'material', identity: acknowledgement&.dig(:reference), task_id: @task_context[:task_id] }
+            if @local_custody
+              request[:scope_ref] = @arguments[:scope_ref]
+            else
+              request[:tenant_id] = @task_context[:tenant_id]
+              effect[:root_task_id] = @task_context[:master_id] || @task_context[:task_id]
+            end
             {
               schema: 1, action: @assignment[:action], destination: @assignment[:destination],
-              request: { tenant_id: @task_context[:tenant_id], project_ref: @assignment[:project_ref], request_ref: @assignment[:request_ref],
-                         request_revision: @assignment[:request_revision], request_digest: @assignment[:request_digest] },
+              request: request,
               input: { reference: @arguments[:input_ref], digest: @arguments[:input_digest] },
-              effect: { kind: 'material', identity: acknowledgement&.dig(:reference), task_id: @task_context[:task_id],
-                        root_task_id: @task_context[:master_id] || @task_context[:task_id] },
+              effect: effect,
               observed_result: acknowledgement ? acknowledgement.slice(:success, :reference, :digest, :byte_length) : {}
             }
           end
@@ -219,6 +241,7 @@ module Legion
             slot = @assignment.dig(:outputs, :next_input)
             return if stage.nil? && slot.nil?
 
+            @owner.reject!(reason: :next_binding_unavailable) if @local_custody
             unless stage.is_a?(String) && stage != @arguments[:operation_id] && slot.is_a?(Hash) && slot[:role] == 'assignment'
               @owner.reject!(reason: :invalid_manifest)
             end

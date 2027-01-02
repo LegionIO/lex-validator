@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.10] - 2027-01-01
+
+- Select Developer's existing LOCAL custody for native local project measurements on Developer 0.1.15 or later, preserving its owner partition and exact material/effect receipts without inventing fleet identity.
+- Recover the same LOCAL measurement after lost acknowledgment or completion; retain completed evidence when a local request declares an unavailable fleet successor.
+- Preserve fleet custody, optional-component absence, the four-reference API and default-disabled Project subscription. Measurements still require independently supplied immutable verification material and perform no execution or Eval grading.
+
 ## [0.2.9] - 2026-12-31
 
 - Verify supplied immutable native Ruby reports without executing the project again; share the existing schema, binding and execution checks with local candidate validation.
